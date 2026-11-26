@@ -621,6 +621,22 @@ def calculate_vol_avg_of_profile(
     )
 
 
+def ion_electron_temperature_ratio(physics) -> float:
+    """Return the Ti/Te used by ion temperature profiles.
+
+    A positive ``f_temp_plasma_ion_electron`` is the prescribed ratio.
+    Zero means Ti is an independent input or iteration variable, and the
+    ratio is ``Ti / Te`` (or 0 when Te is zero).
+    """
+    prescribed = physics.f_temp_plasma_ion_electron
+    if prescribed > 0.0:
+        return float(prescribed)
+    electron_temperature = physics.temp_plasma_electron_vol_avg_kev
+    if electron_temperature == 0.0:
+        return 0.0
+    return physics.temp_plasma_ion_vol_avg_kev / electron_temperature
+
+
 class IonTemperatureProfile(Profile):
     """Ion temperature (Tᵢ) profile class. Represents the same profile shape as an
     [`ElectronTemperatureProfile`]
@@ -646,27 +662,25 @@ class IonTemperatureProfile(Profile):
         self.calculate_profile_y()
         self.integrate_profile_y()
 
+        ratio = ion_electron_temperature_ratio(self.data.physics)
+
         self.data.physics.temp_plasma_ion_on_axis_kev = (
-            self.data.physics.f_temp_plasma_ion_electron
-            * self.data.physics.temp_plasma_electron_on_axis_kev
+            ratio * self.data.physics.temp_plasma_electron_on_axis_kev
         )
 
         self.data.physics.temp_plasma_pedestal_ion_kev = (
-            self.data.physics.f_temp_plasma_ion_electron
-            * self.data.physics.temp_plasma_pedestal_electron_kev
+            ratio * self.data.physics.temp_plasma_pedestal_electron_kev
         )
         self.data.physics.temp_plasma_separatrix_ion_kev = (
-            self.data.physics.f_temp_plasma_ion_electron
-            * self.data.physics.temp_plasma_separatrix_electron_kev
+            ratio * self.data.physics.temp_plasma_separatrix_electron_kev
         )
 
     def calculate_profile_y(self):
         """Calculate the ion temperature profile based on the electron temperature
         profile and the ion-to-electron volume-averaged temperature ratio.
         """
-        self.profile_y = (
-            self.electron_temperature_profile.profile_y
-            * self.data.physics.f_temp_plasma_ion_electron
+        self.profile_y = self.electron_temperature_profile.profile_y * (
+            ion_electron_temperature_ratio(self.data.physics)
         )
 
 

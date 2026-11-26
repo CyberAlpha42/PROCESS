@@ -279,6 +279,18 @@ def check_process(data, _inputs):
             n_iteration_variables=data.numerics.n_iteration_variables,
         )
 
+    # Ti as an iteration variable is overwritten on every evaluation when the
+    # prescribed ratio is positive, so that combination cannot be solved.
+    if (
+        data.numerics.ixc[: data.numerics.n_iteration_variables]
+        == iteration_variables.ION_TEMPERATURE_ITERATION_VARIABLE
+    ).any() and data.physics.f_temp_plasma_ion_electron > 0.0:
+        raise ProcessValidationError(
+            "Iteration variable 8 (temp_plasma_ion_vol_avg_kev) requires "
+            "f_temp_plasma_ion_electron = 0. A positive ratio overwrites Ti.",
+            f_temp_plasma_ion_electron=data.physics.f_temp_plasma_ion_electron,
+        )
+
     # Check that dr_tf_wp_with_insulation (ixc = 140) and dr_tf_inboard (ixc = 13)
     # are not being used simultaneously as iteration variables
     if (data.numerics.ixc[: data.numerics.n_iteration_variables] == 13).any() and (

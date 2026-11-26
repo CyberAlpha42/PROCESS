@@ -41,6 +41,11 @@ class IterationVariable:
     """
 
 
+ELECTRON_TEMPERATURE_ITERATION_VARIABLE = 4
+# Volume-averaged ion temperature. Requires f_temp_plasma_ion_electron = 0,
+# otherwise the prescribed ratio overwrites Ti on every evaluation.
+ION_TEMPERATURE_ITERATION_VARIABLE = 8
+
 ITERATION_VARIABLES = {
     1: IterationVariable("aspect", "physics", 1.1, 10.00),
     2: IterationVariable("b_plasma_toroidal_on_axis", "physics", 0.010, 30.00),
@@ -48,6 +53,7 @@ ITERATION_VARIABLES = {
     4: IterationVariable("temp_plasma_electron_vol_avg_kev", "physics", 5.0, 600.0),
     6: IterationVariable("nd_plasma_electrons_vol_avg", "physics", 2.0e19, 1.0e21),
     7: IterationVariable("f_nd_beam_electron", "physics", 1.0e-6, 1.0),
+    8: IterationVariable("temp_plasma_ion_vol_avg_kev", "physics", 5.0, 600.0),
     10: IterationVariable("hfact", "physics", 0.1, 3.0),
     11: IterationVariable(
         "p_hcd_primary_extra_heat_mw",

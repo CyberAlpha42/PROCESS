@@ -17,6 +17,7 @@ from process.models.physics.profiles import (
     ElectronTemperatureProfile,
     IonTemperatureProfile,
     PlasmaProfileShapeType,
+    ion_electron_temperature_ratio,
 )
 
 logger = logging.getLogger(__name__)

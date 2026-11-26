@@ -414,7 +414,7 @@ class NumericsData:
     * ( 4) temp_plasma_electron_vol_avg_kev
     * ( 6) nd_plasma_electrons_vol_avg
     * ( 7) f_nd_beam_electron
-    * ( 8) NOT USED
+    * ( 8) temp_plasma_ion_vol_avg_kev
     * ( 9) NOT USED
     * (10) hfact
     * (11) p_hcd_primary_extra_heat_mw
