@@ -761,6 +761,30 @@ class Physics(Model):
             )
         )
 
+        # Sanitize P_sep BEFORE exhaust metrics / SOL / divertor / density-limit
+        # models (they use P_sep**negative powers). The old post-SOL x/(1-exp(-x))
+        # map turned large negative P_sep (P_rad >> P_heat, e.g. high-Te p-11B)
+        # into a tiny fake load; clamp non-finite / negative to 0, soft-map
+        # only strictly positive values.
+        p_sep = self.data.physics.p_plasma_separatrix_mw
+        if not np.isfinite(p_sep):
+            logger.error(
+                "p_plasma_separatrix_mw is non-finite (%s); clamping to 0. "
+                "Check fusion/radiation power balance.",
+                p_sep,
+            )
+            self.data.physics.p_plasma_separatrix_mw = 0.0
+        elif p_sep < 0.0:
+            logger.warning(
+                "p_plasma_separatrix_mw is negative (%.6g MW); radiation exceeds "
+                "heating. Clamping to 0 (divertor / SOL metrics will be zero).",
+                p_sep,
+            )
+            self.data.physics.p_plasma_separatrix_mw = 0.0
+        elif p_sep > 0.0:
+            self.data.physics.p_plasma_separatrix_mw /= 1.0 - np.exp(-p_sep)
+        # p_sep == 0 stays 0 (soft-map would be 0/0)
+
         self.data.physics.p_plasma_separatrix_rmajor_mw = (
             self.exhaust.calculate_psep_over_r_metric(
                 p_plasma_separatrix_mw=self.data.physics.p_plasma_separatrix_mw,
@@ -787,14 +811,6 @@ class Physics(Model):
         # ===============================
         self.data.physics.pflux_plasma_surface_neutron_avg_mw = (
             self.data.physics.p_neutron_total_mw / self.data.physics.a_plasma_surface
-        )
-
-        # KLUDGE: Ensure p_plasma_separatrix_mw is continuously positive
-        # (physical, rather than negative potential power),
-        # as required by other models (e.g.
-        # Physics.calculate_density_limit())
-        self.data.physics.p_plasma_separatrix_mw /= 1 - np.exp(
-            -self.data.physics.p_plasma_separatrix_mw
         )
 
         # if double null configuration share the power

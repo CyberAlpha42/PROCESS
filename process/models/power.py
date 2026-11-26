@@ -1003,16 +1003,7 @@ class Power(Model):
             # generation cycle
             self.data.power.i_div_primary_heat = 1
 
-        if abs(self.data.heat_transport.p_plant_primary_heat_mw) < 1.0e-4:
-            logger.error(f"{'ERROR Primary thermal power is zero or negative'}")
-
-        # #284 Fraction of total high-grade thermal power to divertor
-        self.data.power.f_p_div_primary_heat = (
-            self.data.power.p_div_heat_deposited_mw
-            / self.data.heat_transport.p_plant_primary_heat_mw
-        )
-        # Loss in efficiency as this primary power is collecetd at very low temperature
-        self.data.power.delta_eta = 0.339 * self.data.power.f_p_div_primary_heat
+        self.apply_primary_heat_divertor_fraction()
 
         # ===============================================
         #  Secondary thermal powers
@@ -1030,9 +1021,41 @@ class Power(Model):
             + self.data.fwbs.p_fw_hcd_rad_total_mw
         )
 
-        #  Number of primary heat exchangers
+    def apply_primary_heat_divertor_fraction(self) -> None:
+        """Set divertor primary-heat fraction from ``p_plant_primary_heat_mw``.
+
+        Raises ``ProcessValueError`` for non-finite or negative primary heat.
+        Zero primary heat (aneutronic / no usable thermal power) skips the
+        division and clears ``f_p_div_primary_heat``, ``delta_eta``, and
+        ``n_primary_heat_exchangers``.
+        """
+        p_primary = self.data.heat_transport.p_plant_primary_heat_mw
+        if (not np.isfinite(p_primary)) or p_primary < 0.0:
+            raise ProcessValueError(
+                "Primary thermal power is non-finite or negative "
+                f"(p_plant_primary_heat_mw={p_primary}). "
+                "Check radiation / power balance."
+            )
+        if p_primary == 0.0:
+            logger.warning(
+                "Primary thermal power is zero (p_plant_primary_heat_mw=0); "
+                "setting f_p_div_primary_heat, delta_eta, and "
+                "n_primary_heat_exchangers to 0."
+            )
+            self.data.power.f_p_div_primary_heat = 0.0
+            self.data.power.delta_eta = 0.0
+            self.data.heat_transport.n_primary_heat_exchangers = 0
+            return
+
+        # #284 Fraction of total high-grade thermal power to divertor
+        self.data.power.f_p_div_primary_heat = (
+            self.data.power.p_div_heat_deposited_mw / p_primary
+        )
+        # Loss in efficiency as this primary power is collecetd at very low
+        # temperature
+        self.data.power.delta_eta = 0.339 * self.data.power.f_p_div_primary_heat
         self.data.heat_transport.n_primary_heat_exchangers = math.ceil(
-            self.data.heat_transport.p_plant_primary_heat_mw / 1000.0e0
+            p_primary / 1000.0e0
         )
 
     def calculate_cryo_loads(self):

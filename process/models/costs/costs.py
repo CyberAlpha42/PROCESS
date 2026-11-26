@@ -2701,6 +2701,22 @@ class Costs(Model):
 
         self.data.costs.c2253 = self.data.costs.fkind * self.data.costs.c2253
 
+    @staticmethod
+    def current_drive_renewal_factors(
+        cdrlife_cal: float, discount_rate: float
+    ) -> tuple[float, float]:
+        """Compound-interest and capital-recovery factors for CD renewal.
+
+        When ``cdrlife_cal`` is non-positive (e.g. aneutronic concepts with a
+        zero blanket lifetime), there is no renewal cost: return
+        ``(fefcdr=1, crfcdr=0)`` instead of producing ``inf``/``nan``.
+        """
+        if cdrlife_cal > 0.0:
+            fefcdr = (1.0e0 + discount_rate) ** cdrlife_cal
+            crfcdr = (fefcdr * discount_rate) / (fefcdr - 1.0e0)
+            return fefcdr, crfcdr
+        return 1.0e0, 0.0e0
+
     def coelc(self):
         """Routine to calculate the cost of electricity for a fusion power plant
 
@@ -2849,13 +2865,13 @@ class Costs(Model):
         #  Costs due to partial current drive system renewal
         #  =================================================
 
-        #  Compound interest factor
-
-        fefcdr = (1.0e0 + self.data.costs.discount_rate) ** self.data.costs.cdrlife_cal
-
-        #  Capital recovery factor
-
-        crfcdr = (fefcdr * self.data.costs.discount_rate) / (fefcdr - 1.0e0)
+        #  Guard against a zero / non-positive current-drive renewal lifetime
+        #  (e.g. aneutronic concepts where the blanket lifetime evaluates to
+        #  zero): there is no renewal cost in that case.
+        fefcdr, crfcdr = self.current_drive_renewal_factors(
+            cdrlife_cal=self.data.costs.cdrlife_cal,
+            discount_rate=self.data.costs.discount_rate,
+        )
 
         #  Annual cost of replacements
 
