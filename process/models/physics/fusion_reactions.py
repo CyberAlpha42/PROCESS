@@ -19,8 +19,10 @@ from process.models.physics.p11b_cross_sections import (
 )
 from process.models.physics.profiles import calculate_vol_avg_of_profile
 from process.models.physics.reactivity import (
+    as_reactivity_model,
     interpolate_reactivity_loglog,
     maxwellian_reactivity,
+    profile_reactivity_integrand,
     tabulate_reactivity,
 )
 
@@ -128,7 +130,7 @@ class FusionYieldDensities:
 
 
 class PlasmaReactions(Model):
-    """Calculate the fusion reaction rate for each reaction case (DT, DHE3, DD1, DD2).
+    """Calculate the fusion reaction rate for each reaction case (DT, DHE3, DD1, DD2, p11B).
 
     This class provides methods to numerically integrate over the plasma cross-section
     to find the core plasma fusion power for different fusion reactions. The reactions
@@ -137,6 +139,7 @@ class PlasmaReactions(Model):
         - Deuterium-Helium-3 (D-3He)
         - Deuterium-Deuterium (D-D) first branch
         - Deuterium-Deuterium (D-D) second branch
+        - Proton-Boron-11 (p-11B)
 
     The class uses the Bosch-Hale parametrization to compute the volumetric fusion
     reaction rate 〈σv〉 and integrates over the plasma cross-section to find the
@@ -187,6 +190,9 @@ class PlasmaReactions(Model):
         self.dt_power_density = 0.0
         self.fusion_rates = FusionYieldDensities()
         self.f_dd_branching_trit = 0.0
+        self.p11b_power_density = 0.0
+        self.p11b_rate_density = 0.0
+        self.p11b_alpha_rate_density = 0.0
 
     def run(self) -> None:
         """Run the plasma reactions calculations."""
@@ -237,6 +243,20 @@ class PlasmaReactions(Model):
             - self.fusion_rates: Cumulative fusion power and reaction rate densities.
 
         """  # noqa: RUF002
+        # Skip when either fuel fraction is zero. Bosch-Hale can return NaN at
+        # extreme Ti (outside the fit range); IEEE NaN*0 is still NaN and would
+        # pollute neutron / total fusion power even for pure p-11B.
+        if (
+            self.data.physics.f_plasma_fuel_deuterium <= 0.0
+            or self.data.physics.f_plasma_fuel_tritium <= 0.0
+        ):
+            self.sigma_v_plasma_dt_vol_avg = 0.0
+            self.dt_power_density = 0.0
+            self.data.physics.fusden_plasma_dt_profile = np.zeros_like(
+                self.plasma_profile.neprofile.profile_y
+            )
+            return
+
         # Initialize Bosch-Hale constants for the D-T reaction
         dt = BoschHaleConstants(**REACTION_CONSTANTS_DT)
 
@@ -313,6 +333,16 @@ class PlasmaReactions(Model):
               reaction.
             - self.fusion_rates: Cumulative fusion power and reaction rate densities.
         """  # noqa: RUF002
+        if (
+            self.data.physics.f_plasma_fuel_deuterium <= 0.0
+            or self.data.physics.f_plasma_fuel_helium3 <= 0.0
+        ):
+            self.pden_dhe3_total_vol_avg_mw = 0.0
+            self.data.physics.fusden_plasma_dhe3_profile = np.zeros_like(
+                self.plasma_profile.neprofile.profile_y
+            )
+            return
+
         # Initialize Bosch-Hale constants for the D-3He reaction
         dhe3 = BoschHaleConstants(**REACTION_CONSTANTS_DHE3)
 
@@ -385,6 +415,12 @@ class PlasmaReactions(Model):
           D-D reaction.
         - self.fusion_rates: Cumulative fusion power and reaction rate densities.
         """  # noqa: RUF002
+        if self.data.physics.f_plasma_fuel_deuterium <= 0.0:
+            self.data.physics.fusden_plasma_dd_helion_profile = np.zeros_like(
+                self.plasma_profile.neprofile.profile_y
+            )
+            return
+
         # Initialize Bosch-Hale constants for the D-D reaction
         dd1 = BoschHaleConstants(**REACTION_CONSTANTS_DD1)
 
@@ -463,6 +499,12 @@ class PlasmaReactions(Model):
               D-D reaction.
             - self.fusion_rates: Cumulative fusion power and reaction rate densities.
         """  # noqa: RUF002
+        if self.data.physics.f_plasma_fuel_deuterium <= 0.0:
+            self.data.physics.fusden_plasma_dd_triton_profile = np.zeros_like(
+                self.plasma_profile.neprofile.profile_y
+            )
+            return
+
         # Initialize Bosch-Hale constants for the D-D reaction
         dd2 = BoschHaleConstants(**REACTION_CONSTANTS_DD2)
 
@@ -524,6 +566,83 @@ class PlasmaReactions(Model):
             fusden_plasma_protons_vol_avg=fusden_plasma_protons_vol_avg,
         )
 
+    def p11b_reaction(self):
+        """p + 11B --> 3 alpha reaction.
+
+        Calculates the p-11B fusion power density using the Maxwellian reactivity
+        from :func:`p11b_reactivity` and the volume-averaged proton and boron-11
+        densities. The density profile shape is taken to be the same as the
+        electron density profile, consistent with the treatment of the other
+        fusion reactions in this class.
+
+        All of the reaction energy (8.683 MeV) is carried by three alpha
+        particles. The power is therefore added to the alpha particle fusion
+        power, and three alpha particles are added to the alpha production rate
+        per reaction. No neutron power is produced.
+        """
+        n_proton = self.data.physics.nd_plasma_protons_vol_avg
+        n_boron = self.data.physics.nd_plasma_boron11_vol_avg
+
+        # Nothing to do if either reactant is absent (default for D-T cases)
+        if n_proton <= 0.0 or n_boron <= 0.0:
+            self.p11b_power_density = 0.0
+            self.p11b_rate_density = 0.0
+            self.p11b_alpha_rate_density = 0.0
+            return
+
+        ion_temperature_profile = self.plasma_profile.tiprofile.profile_y
+
+        # Normalised density profile (shape only, volume average removed)
+        density_profile_normalised = (
+            1.0 / self.data.physics.nd_plasma_electrons_vol_avg
+        ) * self.plasma_profile.neprofile.profile_y
+
+        # Volume-averaged <sigma v>: Maxwellian σ×f table for the selected
+        # cross-section model (i_p11b_xsec_model), same 2ρ (n/⟨n⟩)² weight as
+        # other thermal channels.
+        model_id = int(self.data.physics.i_p11b_xsec_model)
+
+        def _reactivity(t_kev):
+            return p11b_reactivity(t_kev, model=model_id)
+
+        sigmav = integrate.simpson(
+            profile_reactivity_integrand(
+                self.plasma_profile.neprofile.profile_x,
+                ion_temperature_profile,
+                density_profile_normalised,
+                as_reactivity_model(_reactivity),
+            ),
+            x=self.plasma_profile.neprofile.profile_x,
+            dx=self.plasma_profile.neprofile.profile_dx,
+        )
+
+        # Reaction energy [MJ]
+        reaction_energy = constants.P_B11_ENERGY / 1.0e6
+
+        # Fusion power density [MW/m^3]
+        fusion_power_density = sigmav * n_proton * n_boron * reaction_energy
+
+        # All energy is carried by the three alphas; no neutron / non-alpha charged.
+        alpha_power_density = (
+            constants.P_B11_ALPHA_ENERGY_FRACTION * fusion_power_density
+        )
+
+        # Reaction rate density [reactions/m^3/s]
+        fusion_rate_density = fusion_power_density / reaction_energy
+
+        # Alpha production rate density [alphas/m^3/s]
+        alpha_rate_density = constants.P_B11_ALPHA_COUNT * fusion_rate_density
+
+        self.p11b_power_density = fusion_power_density
+        self.p11b_rate_density = fusion_rate_density
+        self.p11b_alpha_rate_density = alpha_rate_density
+
+        self.fusion_rates += FusionYieldDensities(
+            pden_plasma_alpha_vol_avg_mw=alpha_power_density,
+            fusden_vol_avg=fusion_rate_density,
+            fusden_plasma_alpha_vol_avg=alpha_rate_density,
+        )
+
     def calculate_fusion_rates(self):
         """Initiate all the fusion rate calculations.
 
@@ -533,6 +652,7 @@ class PlasmaReactions(Model):
             - Deuterium-Helium-3 (D-3He)
             - Deuterium-Deuterium (D-D) first branch
             - Deuterium-Deuterium (D-D) second branch
+            - Proton-Boron-11 (p-11B)
 
         It updates the instance attributes for the cumulative power densities and
         reaction rates
@@ -543,11 +663,15 @@ class PlasmaReactions(Model):
         # Reset cumulative attributes as this instance persists across calls
         self.fusion_rates = FusionYieldDensities()
         self.pden_dd_total_vol_avg_mw = 0.0
+        self.p11b_power_density = 0.0
+        self.p11b_rate_density = 0.0
+        self.p11b_alpha_rate_density = 0.0
 
         self.dt_reaction()
         self.dhe3_reaction()
         self.dd_helion_reaction()
         self.dd_triton_reaction()
+        self.p11b_reaction()
 
     def set_physics_variables(self):
         """Set the required physics variables in the physics_variables and
@@ -579,6 +703,9 @@ class PlasmaReactions(Model):
         self.data.physics.pden_dhe3_total_vol_avg_mw = self.pden_dhe3_total_vol_avg_mw
         self.data.physics.pden_dd_total_vol_avg_mw = self.pden_dd_total_vol_avg_mw
         self.data.physics.f_dd_branching_trit = self.f_dd_branching_trit
+        self.data.physics.pden_plasma_p11b_mw = self.p11b_power_density
+        self.data.physics.fusden_plasma_p11b = self.p11b_rate_density
+        self.data.physics.fusden_plasma_p11b_alpha = self.p11b_alpha_rate_density
 
     def output(self):
         """Output fusion reaction information."""
@@ -602,6 +729,18 @@ class PlasmaReactions(Model):
             "3-Helium fuel fraction",
             "(f_plasma_fuel_helium3)",
             self.data.physics.f_plasma_fuel_helium3,
+        )
+        po.ovarre(
+            self.outfile,
+            "Protium (proton) fuel fraction",
+            "(f_plasma_fuel_protium)",
+            self.data.physics.f_plasma_fuel_protium,
+        )
+        po.ovarre(
+            self.outfile,
+            "Boron-11 fuel fraction",
+            "(f_plasma_fuel_boron11)",
+            self.data.physics.f_plasma_fuel_boron11,
         )
         po.oblnkl(self.outfile)
         po.ocmmnt(self.outfile, "----------------------------")
@@ -744,6 +883,42 @@ class PlasmaReactions(Model):
             "Volume-averaged D-3He fusion power density [MW/m³]",
             "(pden_dhe3_total_vol_avg_mw)",
             self.data.physics.pden_dhe3_total_vol_avg_mw,
+            "OP ",
+        )
+        po.oblnkl(self.outfile)
+        po.ovarre(
+            self.outfile,
+            "p-11B fusion power [MW]",
+            "(p_plasma_p11b_mw)",
+            self.data.physics.pden_plasma_p11b_mw * self.data.physics.vol_plasma,
+            "OP ",
+        )
+        po.ovarre(
+            self.outfile,
+            "p-11B fusion power density [MW/m³]",
+            "(pden_plasma_p11b_mw)",
+            self.data.physics.pden_plasma_p11b_mw,
+            "OP ",
+        )
+        po.ovarre(
+            self.outfile,
+            "Boron-11 density [m⁻³]",
+            "(nd_plasma_boron11_vol_avg)",
+            self.data.physics.nd_plasma_boron11_vol_avg,
+            "OP ",
+        )
+        po.ovarre(
+            self.outfile,
+            "p-11B alpha production rate density [m⁻³ s⁻¹]",
+            "(fusden_plasma_p11b_alpha)",
+            self.data.physics.fusden_plasma_p11b_alpha,
+            "OP ",
+        )
+        po.ovarre(
+            self.outfile,
+            "p-11B reaction rate density [m⁻³ s⁻¹]",
+            "(fusden_plasma_p11b)",
+            self.data.physics.fusden_plasma_p11b,
             "OP ",
         )
 
@@ -1077,6 +1252,10 @@ def bosch_hale_reactivity(
     # if t = 0, sigmav = 0. Use this mask to set sigmav to zero.
     t_mask = ion_temperature_profile == 0.0  # noqa: RUF069
     sigmav[t_mask] = 0.0
+
+    # Outside the Bosch-Hale fit range (or with pathological profiles) xi/theta
+    # can become negative and produce NaN/Inf. Never propagate those.
+    sigmav = np.nan_to_num(sigmav, nan=0.0, posinf=0.0, neginf=0.0)
 
     # Return np.ndarray of sigmav for each point in the ion temperature profile
     return sigmav
