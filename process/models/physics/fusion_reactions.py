@@ -1362,15 +1362,15 @@ def set_fusion_powers(
     # Total fusion power
     p_fusion_total_mw = p_alpha_total_mw + p_neutron_total_mw + p_non_alpha_charged_mw
 
-    # Alpha power to electrons and ions (used with electron
-    # and ion power balance equations only)
-    # No consideration of pden_non_alpha_charged_mw here.
-    f_pden_alpha_ions_mw = (
-        f_p_alpha_plasma_deposited * pden_alpha_total_vol_avg_mw * f_alpha_ion
-    )
-    f_pden_alpha_electron_mw = (
-        f_p_alpha_plasma_deposited * pden_alpha_total_vol_avg_mw * f_alpha_electron
-    )
+    # Plasma-deposited alpha, split once between ions and electrons.
+    # f_alpha_electron + f_alpha_ion = 1, so the two channels sum to
+    # f_p_alpha_plasma_deposited * pden_alpha_total_vol_avg_mw: all of the
+    # alpha that deposits in the plasma. The deposition fraction is applied
+    # only here. Constraints 3/4 must not multiply it again. Non-alpha charged
+    # power is not part of this split.
+    deposited_alpha_mw = f_p_alpha_plasma_deposited * pden_alpha_total_vol_avg_mw
+    f_pden_alpha_ions_mw = deposited_alpha_mw * f_alpha_ion
+    f_pden_alpha_electron_mw = deposited_alpha_mw * f_alpha_electron
 
     return (
         pden_neutron_total_vol_avg_mw,

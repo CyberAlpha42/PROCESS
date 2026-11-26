@@ -252,6 +252,77 @@ def eq(value: float, bound: float, registration: ConstraintRegistration):
     )
 
 
+def eq_stable(
+    value: float,
+    bound: float,
+    registration: ConstraintRegistration,
+    scale_floor: float = 1.0,
+):
+    """The equation ``value = bound`` with a bounded relative scale.
+
+    Use this form when ``bound`` can approach zero. The residual keeps the
+    normalised sign convention of :func:`eq`, while the denominator is bounded
+    away from zero by the two physical values and ``scale_floor``.
+    """
+    residual = value - bound
+    scale = max(abs(value), abs(bound), scale_floor)
+    return ConstraintResult(
+        **asdict(registration),
+        constraint_value=value,
+        constraint_bound=bound,
+        normalised_residual=-residual / scale,
+        residual=residual,
+    )
+
+
+def _electron_channel_loss_mw(data) -> float:
+    """Electron transport plus the radiation term selected by ``i_rad_loss``.
+
+    Constraint 2 adds the ion transport loss to this same term, so both
+    equations use one radiation switch. All terms are absolute powers [MW].
+    """
+    electron_transport = data.physics.p_electron_transport_loss_mw
+    match ConfinementRadiationLossModel(data.physics.i_rad_loss):
+        case ConfinementRadiationLossModel.FULL_RADIATION:
+            return electron_transport + data.physics.p_plasma_rad_mw
+        case ConfinementRadiationLossModel.REDUCED_CORE_ONLY:
+            return electron_transport + data.physics.p_plasma_core_rad_reduced_mw
+        case ConfinementRadiationLossModel.NO_RADIATION:
+            return electron_transport
+        case _:
+            raise ValueError(
+                f"Unknown ConfinementRadiationLossModel: {data.physics.i_rad_loss}"
+            )
+
+
+def _auxiliary_heating_mw_split(data) -> tuple[float, float]:
+    """Split constraint 2's injected auxiliary power between ions and electrons.
+
+    The total is ``p_hcd_injected_total_mw``, the auxiliary term in
+    constraint 2. ICRF goes entirely to ions, ECRH entirely to electrons,
+    and NBI is shared by ``f_p_beam_injected_ions``. Lower hybrid and electron
+    Bernstein heating go to electrons. Injected power that is not tagged to
+    one of those systems is given to electrons, so the two channels still sum
+    to the constraint 2 auxiliary term.
+
+    NBI is split from the injected beam power. Constraint 2 counts injected
+    power, including shine-through and orbit loss, and the species channels
+    have to add back to that total.
+    """
+    current_drive = data.current_drive
+    beam_to_ions = current_drive.f_p_beam_injected_ions
+    beam_mw = current_drive.p_hcd_beam_injected_total_mw
+    ions_mw = current_drive.p_hcd_icrh_injected_total_mw + beam_mw * beam_to_ions
+    electrons_mw = (
+        current_drive.p_hcd_ecrh_injected_total_mw
+        + current_drive.p_hcd_lowhyb_injected_total_mw
+        + current_drive.p_hcd_ebw_injected_total_mw
+        + beam_mw * (1.0 - beam_to_ions)
+    )
+    electrons_mw += current_drive.p_hcd_injected_total_mw - (ions_mw + electrons_mw)
+    return ions_mw, electrons_mw
+
+
 @ConstraintManager.register_constraint(1, "", "=")
 def constraint_equation_1(constraint_registration, data):
     """Relationship between beta, temperature (keV) and density
@@ -294,6 +365,10 @@ def constraint_equation_2(constraint_registration, data):
     """
     Global plasma power balance equation [MW]
 
+    Constraints 3 and 4 partition this balance. Their unscaled residuals sum
+    to this residual: ohmic and non-alpha power are given entirely to
+    electrons, and the auxiliary power is split by heating system.
+
     Raises
     ------
     ValueError
@@ -330,117 +405,73 @@ def constraint_equation_2(constraint_registration, data):
     return eq(p_plasma_loss, p_plasma_heating, constraint_registration)
 
 
-@ConstraintManager.register_constraint(3, "MW/m³", "=")
+@ConstraintManager.register_constraint(3, "MW", "=")
 def constraint_equation_3(constraint_registration, data):
-    """Global power balance equation for ions
-    i_plasma_ignited: switch for ignition assumption
-    - 0 do not assume plasma ignition;
-    - 1 assume ignited (but include auxiliary power in costs)
+    """Ion power balance [MW].
 
-    pden_ion_transport_loss_mw:
-        ion transport power per volume (MW/m3)
-    pden_ion_electron_equilibration_mw:
-        ion/electron equilibration power per volume (MW/m3)
-    f_p_alpha_plasma_deposited:
-        fraction of alpha power deposited in plasma
-    f_pden_alpha_ions_mw:
-        alpha power per volume to ions (MW/m3)
-    p_hcd_injected_ions_mw:
-        auxiliary injected power to ions (MW)
-    vol_plasma:
-        plasma volume (m3)
+    Losses are ion transport and the ion-to-electron exchange. Sources are the
+    alpha power already allocated to ions (the deposition fraction is included
+    once in ``f_pden_alpha_ions_mw``) and, if the plasma is not ignited, the
+    ion share of injected auxiliary power: all of the ICRF power and the ion
+    fraction of NBI. Ohmic and non-alpha charged power are not ion sources.
+
+    Volume densities are converted with ``vol_plasma`` so the residual is in MW
+    and, with constraint 4, reconstructs the constraint 2 residual.
     """
-    # No assume plasma ignition:
+    volume = data.physics.vol_plasma
+    sources = data.physics.f_pden_alpha_ions_mw * volume
     if (
         PlasmaIgnitionModel(data.physics.i_plasma_ignited)
         == PlasmaIgnitionModel.NON_IGNITED
     ):
-        return eq(
-            (
-                data.physics.pden_ion_transport_loss_mw
-                + data.physics.pden_ion_electron_equilibration_mw
-            ),
-            (
-                data.physics.f_p_alpha_plasma_deposited
-                * data.physics.f_pden_alpha_ions_mw
-                + data.current_drive.p_hcd_injected_ions_mw / data.physics.vol_plasma
-            ),
-            constraint_registration,
-        )
+        auxiliary_ions, _auxiliary_electrons = _auxiliary_heating_mw_split(data)
+        sources += auxiliary_ions
 
-    # Plasma ignited
-    return eq(
+    return eq_stable(
         (
-            data.physics.pden_ion_transport_loss_mw
-            + data.physics.pden_ion_electron_equilibration_mw
+            data.physics.p_ion_transport_loss_mw
+            + data.physics.pden_ion_electron_equilibration_mw * volume
         ),
-        (data.physics.f_p_alpha_plasma_deposited * data.physics.f_pden_alpha_ions_mw),
+        sources,
         constraint_registration,
     )
 
 
-@ConstraintManager.register_constraint(4, "MW/m³", "=")
+@ConstraintManager.register_constraint(4, "MW", "=")
 def constraint_equation_4(constraint_registration, data):
-    """Global power balance equation for electrons
+    """Electron power balance [MW].
 
-    i_rad_loss: switch for radiation loss term usage in power balance
-    - 0 total power lost is scaling power plus radiation
-        (needed for i_plasma_pedestal=2,3)
-    - 1 total power lost is scaling power plus core radiation only
-    - 2 total power lost is scaling power only, with no additional
-        allowance for radiation. This is not recommended for power plant models.
+    Losses match the electron part of constraint 2, including the same
+    radiation switch. Sources are the alpha power already allocated to
+    electrons, the ion-to-electron exchange, all of the ohmic power, all of
+    the non-alpha charged fusion power, and, if the plasma is not ignited,
+    the electron share of injected auxiliary power: all of the ECRH, lower
+    hybrid and EBW power and the electron fraction of NBI.
 
-    i_plasma_ignited: switch for ignition assumption:
-    - 0 do not assume plasma ignition;
-    - 1 assume ignited (but include auxiliary power in costs)
-
-    pden_electron_transport_loss_mw:
-        electron transport power per volume (MW/m3)
-    pden_plasma_rad_vol_avg_mw:
-        total radiation power per volume (MW/m3)
-    pden_plasma_core_rad_reduced_vol_avg_mw:
-        total core radiation power per volume (MW/m3)
-    f_p_alpha_plasma_deposited:
-        fraction of alpha power deposited in plasma
-    f_pden_alpha_electron_mw:
-        alpha power per volume to electrons (MW/m3)
-    pden_ion_electron_equilibration_mw:
-        ion/electron equilibration power per volume (MW/m3)
-    p_hcd_injected_electrons_mw:
-        auxiliary injected power to electrons (MW)
-    vol_plasma: plasma volume (m3)
+    Added to constraint 3, the exchange term cancels and the residual equals
+    constraint 2. The deposition fraction is not applied again:
+    ``f_pden_alpha_electron_mw + f_pden_alpha_ions_mw`` is already the whole
+    alpha power deposited in the plasma.
     """
-    # pscaling: total transport power per volume (MW/m3)
-
-    pscaling = data.physics.pden_electron_transport_loss_mw
-    # Total power lost is scaling power plus radiation:
-    if data.physics.i_rad_loss == 0:
-        pnumerator = pscaling + data.physics.pden_plasma_rad_vol_avg_mw
-    elif data.physics.i_rad_loss == 1:
-        pnumerator = pscaling + data.physics.pden_plasma_core_rad_reduced_vol_avg_mw
-    else:
-        pnumerator = pscaling
-
-    # if plasma not ignited include injected power
+    volume = data.physics.vol_plasma
+    sources = (
+        data.physics.f_pden_alpha_electron_mw * volume
+        + data.physics.pden_ion_electron_equilibration_mw * volume
+        + data.physics.pden_non_alpha_charged_mw * volume
+        + data.physics.pden_plasma_ohmic_mw * volume
+    )
     if (
         PlasmaIgnitionModel(data.physics.i_plasma_ignited)
         == PlasmaIgnitionModel.NON_IGNITED
     ):
-        pdenom = (
-            data.physics.f_p_alpha_plasma_deposited
-            * data.physics.f_pden_alpha_electron_mw
-            + data.physics.pden_ion_electron_equilibration_mw
-            + data.current_drive.p_hcd_injected_electrons_mw / data.physics.vol_plasma
-        )
-    else:
-        # if plasma ignited
-        pdenom = (
-            data.physics.f_p_alpha_plasma_deposited
-            * data.physics.f_pden_alpha_electron_mw
-            + data.physics.pden_ion_electron_equilibration_mw
-        )
+        _auxiliary_ions, auxiliary_electrons = _auxiliary_heating_mw_split(data)
+        sources += auxiliary_electrons
 
-    return eq(pnumerator, pdenom, constraint_registration)
+    return eq_stable(
+        _electron_channel_loss_mw(data),
+        sources,
+        constraint_registration,
+    )
 
 
 @ConstraintManager.register_constraint(5, "/m³", "<=", scale=1e-20)

@@ -146,6 +146,9 @@ def test_set_fusion_powers(setfusionpowersparam):
     assert f_pden_alpha_ions_mw == pytest.approx(
         setfusionpowersparam.expected_alpha_power_ion_density
     )
+    assert f_pden_alpha_ions_mw + f_pden_alpha_electron_mw == pytest.approx(
+        setfusionpowersparam.f_p_alpha_plasma_deposited * pden_alpha_total_vol_avg_mw
+    )
     assert p_charged_particle_mw == pytest.approx(
         setfusionpowersparam.expected_charged_particle_power
     )
