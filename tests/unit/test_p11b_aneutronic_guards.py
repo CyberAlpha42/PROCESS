@@ -8,6 +8,7 @@ import pytest
 from process.core.exceptions import ProcessValueError
 from process.models.costs.costs import Costs
 from process.models.divertor import Divertor
+from process.models.physics.exhaust import calculate_brunner_divertor_power_splits
 from process.models.physics.scrape_off_layer import ScrapeOffLayer
 from process.models.power import Power
 
@@ -156,3 +157,89 @@ def test_costs_cdrlife_positive_matches_compound_interest():
     expected_crf = (expected_fef * discount_rate) / (expected_fef - 1.0)
     assert fefcdr == pytest.approx(expected_fef)
     assert crfcdr == pytest.approx(expected_crf)
+
+
+def _assert_brunner_fractions_valid(result, *, f_inboard: float):
+    fractions = (
+        result.f_p_div_inboard_lower_separatrix,
+        result.f_p_div_inboard_upper_separatrix,
+        result.f_p_div_outboard_lower_separatrix,
+        result.f_p_div_outboard_upper_separatrix,
+    )
+    assert all(np.isfinite(f) and f >= 0.0 for f in fractions)
+    assert sum(fractions) == pytest.approx(1.0)
+    assert result.f_p_div_inboard_separatrix == pytest.approx(f_inboard)
+    assert result.f_p_div_outboard_separatrix == pytest.approx(1.0 - f_inboard)
+    assert (
+        result.f_p_div_inboard_lower_separatrix + result.f_p_div_inboard_upper_separatrix
+    ) == pytest.approx(result.f_p_div_inboard_separatrix)
+    assert (
+        result.f_p_div_outboard_lower_separatrix
+        + result.f_p_div_outboard_upper_separatrix
+    ) == pytest.approx(result.f_p_div_outboard_separatrix)
+
+
+@pytest.mark.parametrize(
+    ("dr", "f_inboard", "f_outboard_lower_raw"),
+    [
+        (0.01, 0.41, 0.0),
+        (-0.01, 0.41, 1.0),
+        (0.0, 0.16, 0.5),
+    ],
+)
+def test_brunner_power_splits_zero_decay_lengths_use_asymptotes(
+    dr, f_inboard, f_outboard_lower_raw
+):
+    result = calculate_brunner_divertor_power_splits(
+        dr_outboard_midplane_sep=dr,
+        len_plasma_sol_outboard_power_decay=0.0,
+        len_plasma_sol_inboard_power_decay=0.0,
+    )
+    _assert_brunner_fractions_valid(result, f_inboard=f_inboard)
+    assert result.f_p_div_outboard_lower_separatrix == pytest.approx(
+        (1.0 - f_inboard) * f_outboard_lower_raw
+    )
+    assert result.f_p_div_inboard_lower_separatrix == pytest.approx(
+        f_inboard * f_outboard_lower_raw
+    )
+
+
+def _expected_brunner_inboard_fraction(dr: float, lambda_out: float) -> float:
+    if np.isfinite(lambda_out) and lambda_out > 0.0:
+        zeta = dr / lambda_out
+    elif dr > 0.0:
+        zeta = np.inf
+    elif dr < 0.0:
+        zeta = -np.inf
+    else:
+        zeta = 0.0
+    return 0.16 + (0.16 - 0.41) * (1.0 - 2.0 / (1.0 + np.exp(-(zeta**2))))
+
+
+@pytest.mark.parametrize(
+    ("lambda_out", "lambda_in"),
+    [
+        (0.0, 0.01),
+        (0.01, 0.0),
+        (-1.0, 0.01),
+        (0.01, -1.0),
+        (float("nan"), 0.01),
+        (0.01, float("nan")),
+        (float("inf"), 0.01),
+        (0.01, float("-inf")),
+        (0.0, 0.0),
+        (-0.5, float("nan")),
+    ],
+)
+@pytest.mark.parametrize("dr", [0.01, -0.01, 0.0])
+def test_brunner_power_splits_invalid_decay_lengths_remain_finite(
+    lambda_out, lambda_in, dr
+):
+    result = calculate_brunner_divertor_power_splits(
+        dr_outboard_midplane_sep=dr,
+        len_plasma_sol_outboard_power_decay=lambda_out,
+        len_plasma_sol_inboard_power_decay=lambda_in,
+    )
+    _assert_brunner_fractions_valid(
+        result, f_inboard=_expected_brunner_inboard_fraction(dr, lambda_out)
+    )

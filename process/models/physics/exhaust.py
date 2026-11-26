@@ -357,6 +357,23 @@ class PlasmaExhaust(Model):
                         po.ovarre(self.outfile, desc, var, val, "OP ")
 
 
+def _brunner_separatrix_zeta(
+    dr_outboard_midplane_sep: float, len_plasma_sol_power_decay: float
+) -> float:
+    """Return δR_sep / λ_q, or the analytic sign limit when λ_q is invalid.
+
+    Non-finite or non-positive decay lengths use ζ → +∞, −∞, or 0 according to
+    the sign of δR_sep, matching the logistic / Gaussian asymptotes.
+    """
+    if not np.isfinite(len_plasma_sol_power_decay) or len_plasma_sol_power_decay <= 0.0:
+        if dr_outboard_midplane_sep > 0.0:
+            return np.inf
+        if dr_outboard_midplane_sep < 0.0:
+            return -np.inf
+        return 0.0
+    return dr_outboard_midplane_sep / len_plasma_sol_power_decay
+
+
 def calculate_brunner_divertor_power_splits(
     dr_outboard_midplane_sep: float,
     len_plasma_sol_outboard_power_decay: float,
@@ -384,6 +401,8 @@ def calculate_brunner_divertor_power_splits(
     -----
     - The fitted value for `f_p_inner_sep_0` and `f_p_inner_sep_infinity` are taken
     from the fit given by Petrie et al. [2]
+    - Non-finite or non-positive SOL decay lengths use the analytic ζ → ±∞ / 0
+      limits so aneutronic zero-P_sep cases do not divide by zero.
 
     References
     ----------
@@ -400,35 +419,29 @@ def calculate_brunner_divertor_power_splits(
     f_p_inner_sep_0 = 0.16e0
     f_p_inner_sep_infinity = 0.41e0
 
+    zeta_outboard = _brunner_separatrix_zeta(
+        dr_outboard_midplane_sep, len_plasma_sol_outboard_power_decay
+    )
+    zeta_inboard = _brunner_separatrix_zeta(
+        dr_outboard_midplane_sep, len_plasma_sol_inboard_power_decay
+    )
+
     # Fractions of total outboard power going to each target
     # Outboard lower divertor
-    f_p_outboard_lower = 1 / (
-        1 + np.exp(dr_outboard_midplane_sep / len_plasma_sol_outboard_power_decay)
-    )
+    f_p_outboard_lower = 1 / (1 + np.exp(zeta_outboard))
 
     # Outboard upper divertor
-    f_p_outboard_upper = 1 / (
-        1 + np.exp(-dr_outboard_midplane_sep / len_plasma_sol_outboard_power_decay)
-    )
+    f_p_outboard_upper = 1 / (1 + np.exp(-zeta_outboard))
 
     # Fractions of the total inboard power going to each target
-    f_p_inboard_lower = 1 / (
-        1 + np.exp(dr_outboard_midplane_sep / (len_plasma_sol_inboard_power_decay))
-    )
+    f_p_inboard_lower = 1 / (1 + np.exp(zeta_inboard))
 
+    # (f_inner0 - f_inner∞) = -0.25; keep the original signed difference.
     f_p_total_inboard = f_p_inner_sep_0 + (f_p_inner_sep_0 - f_p_inner_sep_infinity) * (
         1.0e0
         - (
             2.0e0
-            / (
-                1.0e0
-                + np.exp(
-                    -(
-                        (dr_outboard_midplane_sep / len_plasma_sol_outboard_power_decay)
-                        ** 2
-                    )
-                )
-            )
+            / (1.0e0 + np.exp(-(zeta_outboard**2)))
         )
     )
 
