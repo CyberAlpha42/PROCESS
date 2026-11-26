@@ -6033,21 +6033,27 @@ class DetailedPhysics(Model):
         Returns
         -------
         float | np.ndarray
-            Electron-ion collision time (s).
+            Electron-ion collision time (s). Zero ion density (absent
+            collision channel) yields ``np.inf``.
         """
-        return (
+        numerator = (
             12
             * np.pi**1.5
             * constants.EPSILON0**2
             * constants.ELECTRON_MASS**0.5
             * (temp_plasma_electron_kev * constants.KILOELECTRON_VOLT) ** 1.5
-        ) / (
+        )
+        denominator = (
             np.sqrt(2)
             * nd_plasma_ions
             * n_charge_ion**2
             * plasma_coulomb_log_electron_ion
             * constants.ELECTRON_CHARGE**4
         )
+        # Absent ion species: no e–i channel. Avoid ZeroDivisionError /
+        # divide-by-zero warnings while preserving the finite-density formula.
+        safe_denominator = np.where(denominator == 0.0, 1.0, denominator)
+        return np.where(denominator == 0.0, np.inf, numerator / safe_denominator)
 
     @staticmethod
     @nb.njit(cache=True)

@@ -3718,3 +3718,75 @@ def test_calculate_cylindrical_safety_factor_parametrized(
         rmajor, rminor, plasma_current, b_plasma_toroidal_on_axis, kappa95, triang95
     )
     assert result == pytest.approx(expected, rel=1e-12)
+
+
+def _analytic_electron_ion_collision_time(
+    temp_plasma_electron_kev,
+    nd_plasma_ions,
+    plasma_coulomb_log_electron_ion,
+    n_charge_ion,
+):
+    """Reference τ_ei for positive ion density (same formula as the model)."""
+    return (
+        12
+        * np.pi**1.5
+        * constants.EPSILON0**2
+        * constants.ELECTRON_MASS**0.5
+        * (temp_plasma_electron_kev * constants.KILOELECTRON_VOLT) ** 1.5
+    ) / (
+        np.sqrt(2)
+        * nd_plasma_ions
+        * n_charge_ion**2
+        * plasma_coulomb_log_electron_ion
+        * constants.ELECTRON_CHARGE**4
+    )
+
+
+def test_calculate_electron_ion_collision_time_matches_analytic():
+    """Finite positive density must match the analytic Spitzer τ_ei."""
+    te_kev = 10.0
+    nd_ions = 1.0e20
+    coulomb_log = 15.0
+    z_ion = 1.0
+    expected = _analytic_electron_ion_collision_time(
+        te_kev, nd_ions, coulomb_log, z_ion
+    )
+    result = DetailedPhysics.calculate_electron_ion_collision_time(
+        te_kev, nd_ions, coulomb_log, z_ion
+    )
+    assert result == pytest.approx(expected, rel=1e-12)
+
+
+def test_calculate_electron_ion_collision_time_zero_density_returns_inf():
+    """Zero ion density means the collision channel is absent → τ = ∞."""
+    result = DetailedPhysics.calculate_electron_ion_collision_time(
+        10.0, 0.0, 15.0, 1.0
+    )
+    assert np.isinf(result)
+    assert result > 0.0
+
+
+def test_calculate_electron_ion_collision_time_array_with_zero_elements():
+    """Array inputs: zero-density elements are ∞; others stay finite/analytic."""
+    te_kev = np.array([10.0, 10.0, 12.0])
+    nd_ions = np.array([1.0e20, 0.0, 5.0e19])
+    coulomb_log = np.array([15.0, 15.0, 16.0])
+    z_ion = 1.0
+    result = DetailedPhysics.calculate_electron_ion_collision_time(
+        te_kev, nd_ions, coulomb_log, z_ion
+    )
+    assert np.isinf(result[1])
+    assert np.isfinite(result[0])
+    assert np.isfinite(result[2])
+    assert result[0] == pytest.approx(
+        _analytic_electron_ion_collision_time(
+            te_kev[0], nd_ions[0], coulomb_log[0], z_ion
+        ),
+        rel=1e-12,
+    )
+    assert result[2] == pytest.approx(
+        _analytic_electron_ion_collision_time(
+            te_kev[2], nd_ions[2], coulomb_log[2], z_ion
+        ),
+        rel=1e-12,
+    )
