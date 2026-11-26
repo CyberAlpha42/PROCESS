@@ -293,6 +293,7 @@ class NumericsData:
             "ECRH ignitability                ",  # Stellarator constraint
             "Fuel composition consistency     ",
             "Fuel ion equilibrium             ",
+            "Ti-Te affine relation",
         ]
     )
     """Labels describing constraint equations (corresponding itvs)<UL>
@@ -397,6 +398,7 @@ class NumericsData:
     * (91) Checking if the design point is ECRH ignitable
     * (92) D/T/He3 ratio in fuel sums to 1
     * (93) Fuel ion equilibrium
+    * (94) Ti-Te affine relation
     """
 
     ixc: list[int] = field(

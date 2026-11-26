@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import getpass
 import logging
+import math
 import socket
 import subprocess  # noqa: S404
 from dataclasses import MISSING
@@ -17,7 +18,11 @@ from process.core.exceptions import ProcessValidationError
 from process.core.input import parse_input_file
 from process.core.io.in_dat.base import InDat
 from process.core.solver import iteration_variables
-from process.core.solver.constraints import ConstraintManager
+from process.core.solver.constraints import (
+    ConstraintManager,
+    ION_TEMPERATURE_RELATION_CONSTRAINT,
+    ion_temperature_relation,
+)
 from process.data_structure.blanket_variables import BlktModelTypes
 from process.data_structure.build_variables import (
     CSPrecompressionConfiguration,
@@ -290,6 +295,57 @@ def check_process(data, _inputs):
             "f_temp_plasma_ion_electron = 0. A positive ratio overwrites Ti.",
             f_temp_plasma_ion_electron=data.physics.f_temp_plasma_ion_electron,
         )
+
+    active_constraint_ids = data.numerics.icc[
+        : data.numerics.n_equality_constraints
+        + data.numerics.n_inequality_constraints
+    ]
+    relation_constraint_indices = [
+        index
+        for index, constraint_id in enumerate(active_constraint_ids)
+        if constraint_id == ION_TEMPERATURE_RELATION_CONSTRAINT
+    ]
+    if relation_constraint_indices:
+        if relation_constraint_indices[0] >= data.numerics.n_equality_constraints:
+            raise ProcessValidationError(
+                "Constraint 94 (Ti-Te affine relation) must be placed before all "
+                "inequality constraints.",
+                n_equality_constraints=data.numerics.n_equality_constraints,
+            )
+        if data.physics.f_temp_plasma_ion_electron > 0.0:
+            raise ProcessValidationError(
+                "Constraint 94 (Ti-Te affine relation) requires "
+                "f_temp_plasma_ion_electron = 0. A positive ratio overwrites Ti.",
+                f_temp_plasma_ion_electron=data.physics.f_temp_plasma_ion_electron,
+            )
+
+        active_iteration_variables = data.numerics.ixc[
+            : data.numerics.n_iteration_variables
+        ]
+        if not any(
+            variable in active_iteration_variables
+            for variable in (
+                iteration_variables.ELECTRON_TEMPERATURE_ITERATION_VARIABLE,
+                iteration_variables.ION_TEMPERATURE_ITERATION_VARIABLE,
+            )
+        ):
+            raise ProcessValidationError(
+                "Constraint 94 (Ti-Te affine relation) requires iteration "
+                "variable 4 (Te), 8 (Ti), or both."
+            )
+
+        relation_ti_kev = ion_temperature_relation(
+            data.physics.temp_plasma_electron_vol_avg_kev,
+            data.constraints.temp_ion_electron_relation_slope,
+            data.constraints.temp_ion_electron_relation_offset_kev,
+        )
+        if not math.isfinite(relation_ti_kev) or relation_ti_kev <= 0.0:
+            raise ProcessValidationError(
+                "Constraint 94 requires a finite, positive initial Ti relation "
+                "value. Check temp_ion_electron_relation_slope and "
+                "temp_ion_electron_relation_offset_kev.",
+                target_ti_kev=relation_ti_kev,
+            )
 
     # Check that dr_tf_wp_with_insulation (ixc = 140) and dr_tf_inboard (ixc = 13)
     # are not being used simultaneously as iteration variables

@@ -860,6 +860,12 @@ INPUT_VARIABLES = {
     "dz_shld_thermal": InputVariable("build", float, range=(0.0, 10.0)),
     "dx_tf_turn_steel": InputVariable("tfcoil", float, range=(0.0, 0.1)),
     "temp_plasma_ion_vol_avg_kev": InputVariable("physics", float, range=(5.0, 600.0)),
+    "temp_ion_electron_relation_slope": InputVariable(
+        "constraints", float, range=(0.0, 8.0)
+    ),
+    "temp_ion_electron_relation_offset_kev": InputVariable(
+        "constraints", float, range=(-600.0, 600.0)
+    ),
     "dx_tf_wp_insulation": InputVariable("tfcoil", float, range=(0.0, 0.1)),
     "life_plant": InputVariable("costs", float, range=(1.0, 100.0)),
     "tmain": InputVariable("costs", float, range=(0.0, 100.0)),

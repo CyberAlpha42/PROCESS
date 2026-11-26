@@ -131,5 +131,15 @@ class ConstraintData:
     I.e. p_l_h_threshold_mw / p_plasma_separatrix_mw >= f_l_mode_margin
     """
 
+    temp_ion_electron_relation_slope: float = 1.0
+    """Slope of the affine ion-electron temperature relation
+    (`constraint equation 94`)
+    """
+
+    temp_ion_electron_relation_offset_kev: float = 0.0
+    """Offset of the affine ion-electron temperature relation [keV]
+    (`constraint equation 94`)
+    """
+
 
 CREATE_DICTS_FROM_DATACLASS = ConstraintData

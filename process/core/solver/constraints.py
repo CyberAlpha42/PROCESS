@@ -1,6 +1,7 @@
 """Module containing routines to set up constraints"""
 
 import logging
+import math
 from collections.abc import Callable, Hashable
 from dataclasses import asdict, dataclass
 from typing import ClassVar, Literal
@@ -24,6 +25,14 @@ from process.models.physics.physics import (
 from process.models.tfcoil.base import TFConductorModel
 
 ConstraintSymbolType = Literal["=", ">=", "<="]
+
+ION_TEMPERATURE_RELATION_CONSTRAINT = 94
+
+
+def ion_temperature_relation(te_kev: float, slope: float, offset_kev: float) -> float:
+    """Return the target ion temperature for the affine Ti/Te relation."""
+    return slope * te_kev + offset_kev
+
 
 logger = logging.getLogger(__name__)
 
@@ -2017,6 +2026,51 @@ def constraint_equation_93(constraint_registration, data):
     return eq(
         data.physics.molflow_plasma_fuelling,
         data.physics.molflow_plasma_fuelling_equilibrium,
+        constraint_registration,
+    )
+
+
+@ConstraintManager.register_constraint(
+    ION_TEMPERATURE_RELATION_CONSTRAINT, "keV", "="
+)
+def constraint_equation_94(constraint_registration, data):
+    """Affine ion-electron temperature relation.
+
+    The equality is
+
+    ``Ti = slope * Te + offset``
+
+    where both temperatures are volume-averaged and in keV. Use the independent
+    Ti path (``f_temp_plasma_ion_electron = 0``) so the profile model does not
+    overwrite Ti before this constraint is evaluated.
+    """
+    te_kev = data.physics.temp_plasma_electron_vol_avg_kev
+    ti_kev = data.physics.temp_plasma_ion_vol_avg_kev
+    relation_ti_kev = ion_temperature_relation(
+        te_kev,
+        data.constraints.temp_ion_electron_relation_slope,
+        data.constraints.temp_ion_electron_relation_offset_kev,
+    )
+    if (
+        not math.isfinite(te_kev)
+        or te_kev <= 0.0
+        or not math.isfinite(ti_kev)
+        or ti_kev <= 0.0
+        or not math.isfinite(relation_ti_kev)
+        or relation_ti_kev <= 0.0
+    ):
+        raise ProcessValueError(
+            "Constraint 94 requires a finite, positive Ti target at the current "
+            "Te. Check temp_ion_electron_relation_slope and "
+            "temp_ion_electron_relation_offset_kev.",
+            target_ti_kev=relation_ti_kev,
+            te_kev=te_kev,
+            ti_kev=ti_kev,
+        )
+
+    return eq_stable(
+        ti_kev,
+        relation_ti_kev,
         constraint_registration,
     )
 
