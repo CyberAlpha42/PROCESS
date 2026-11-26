@@ -1961,16 +1961,16 @@ def constraint_equation_91(constraint_registration, data):
 
 @ConstraintManager.register_constraint(92, "", "=")
 def constraint_equation_92(constraint_registration, data):
-    """Equation for checking is D/T ratio is consistent, and sums to 1.
+    """Equation for checking fuel ion fractions are consistent and sum to 1.
 
-    f_plasma_fuel_deuterium: fraction of deuterium ions
-    f_plasma_fuel_tritium: fraction of tritium ions
-    f_plasma_fuel_helium3: fraction of helium-3 ions
+    Five fuel species: D + T + ³He + p + ¹¹B.
     """
     return eq(
         data.physics.f_plasma_fuel_deuterium
         + data.physics.f_plasma_fuel_tritium
-        + data.physics.f_plasma_fuel_helium3,
+        + data.physics.f_plasma_fuel_helium3
+        + data.physics.f_plasma_fuel_protium
+        + data.physics.f_plasma_fuel_boron11,
         1.0,
         constraint_registration,
     )

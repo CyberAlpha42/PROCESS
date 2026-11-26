@@ -1153,13 +1153,22 @@ class Physics(Model):
 
         # ======================================================================
 
+        # p/B as fuel fractions (f_plasma_fuel_*) vs legacy n_e-relative seeding
+        # (f_nd_*_electrons). Mutual exclusion is enforced in init.check_process.
+        use_pb_fuel_fractions = (
+            self.data.physics.f_plasma_fuel_protium > 0.0
+            or self.data.physics.f_plasma_fuel_boron11 > 0.0
+        )
+
         # Protons
+        # Fuel path: assigned from n_fuel after charge neutrality (no ash stack;
+        # D-³He proton ash << fuel inventory).
+        # Legacy path: Issue #557 seeded f_nd_protium_electrons (minimum ash).
         # This calculation will be wrong on the first call as the particle
-        # production rates are evaluated later in the calling sequence
-        # Issue #557 Allow f_nd_protium_electrons impurity to be specified:
-        # 'f_nd_protium_electrons'
-        # This will override the calculated value which is a minimum.
-        if (
+        # production rates are evaluated later in the calling sequence.
+        if use_pb_fuel_fractions:
+            self.data.physics.nd_plasma_protons_vol_avg = 0.0
+        elif (
             self.data.physics.fusden_alpha_total_vol_avg < 1.0e-6
         ):  # not calculated yet...
             self.data.physics.nd_plasma_protons_vol_avg = max(
@@ -1179,6 +1188,17 @@ class Physics(Model):
 
         # ======================================================================
 
+        # Boron-11: fuel path assigned after n_fuel; legacy = n_e-relative.
+        if use_pb_fuel_fractions:
+            self.data.physics.nd_plasma_boron11_vol_avg = 0.0
+        else:
+            self.data.physics.nd_plasma_boron11_vol_avg = (
+                self.data.physics.f_nd_boron11_electrons
+                * self.data.physics.nd_plasma_electrons_vol_avg
+            )
+
+        # ======================================================================
+
         # Beam hot ion component
         # If ignited, prevent beam fusion effects
         if (
@@ -1194,7 +1214,7 @@ class Physics(Model):
 
         # ======================================================================
 
-        # Sum of Zi.ni for all impurity ions
+        # Sum of Zi.ni for all impurity ions (those with charge > helium)
         znimp = 0.0
         for species in IonSpecies:
             if not species.is_impurity:
@@ -1213,32 +1233,49 @@ class Physics(Model):
 
         # ======================================================================
 
-        # Fuel portion - conserve charge neutrality
-        # znfuel is the sum of Zi.ni for the three fuel ions
-        znfuel = (
+        # Charge available for fuel ions (non-fuel species already subtracted).
+        # With f_p = f_B = 0 this is the legacy znfuel; n_fuel = q_avail / Z_bar
+        # then reduces to znfuel / (1 + f_He3).
+        q_avail = (
             self.data.physics.nd_plasma_electrons_vol_avg
             - 2.0 * self.data.physics.nd_plasma_alphas_thermal_vol_avg
             - self.data.physics.nd_plasma_protons_vol_avg
             - self.data.physics.nd_beam_ions
+            - 5.0 * self.data.physics.nd_plasma_boron11_vol_avg
             - znimp
         )
 
-        # Negative znfuel can occur during solution and is always fatal,
+        # Negative q_avail can occur during solution and is always fatal,
         # frequently resulting in a confusing bootstrap current error later.
         # Catch early and explicitly instead
-        if znfuel < 0.0:
-            raise ProcessValueError(f"znfuel is negative: {znfuel}")
+        if q_avail < 0.0:
+            raise ProcessValueError(
+                f"Charge available for fuel ions is negative (q_avail={q_avail}). "
+                "Reduce ash, impurities, beam or legacy p/B fractions."
+            )
 
-        # ======================================================================
-
-        # Fuel ion density, nd_plasma_fuel_ions_vol_avg
-        # For D-T-He3 mix, nd_plasma_fuel_ions_vol_avg = nD + nT + nHe3, while znfuel
-        # = nD + nT + 2*nHe3
-        # So nd_plasma_fuel_ions_vol_avg = znfuel - nHe3 = znfuel
-        # - f_plasma_fuel_helium3*nd_plasma_fuel_ions_vol_avg
-        self.data.physics.nd_plasma_fuel_ions_vol_avg = znfuel / (
-            1.0 + self.data.physics.f_plasma_fuel_helium3
+        # Mean fuel charge: Z_bar = Σ f_i Z_i over D, T, ³He, p, ¹¹B
+        z_bar_fuel = (
+            self.data.physics.f_plasma_fuel_deuterium
+            + self.data.physics.f_plasma_fuel_tritium
+            + 2.0 * self.data.physics.f_plasma_fuel_helium3
+            + self.data.physics.f_plasma_fuel_protium
+            + 5.0 * self.data.physics.f_plasma_fuel_boron11
         )
+
+        # Fuel ion density = sum of all fuel species densities
+        self.data.physics.nd_plasma_fuel_ions_vol_avg = q_avail / z_bar_fuel
+
+        # Assign p/B densities from fuel fractions when that path is active
+        if use_pb_fuel_fractions:
+            self.data.physics.nd_plasma_protons_vol_avg = (
+                self.data.physics.f_plasma_fuel_protium
+                * self.data.physics.nd_plasma_fuel_ions_vol_avg
+            )
+            self.data.physics.nd_plasma_boron11_vol_avg = (
+                self.data.physics.f_plasma_fuel_boron11
+                * self.data.physics.nd_plasma_fuel_ions_vol_avg
+            )
 
         # ======================================================================
 
@@ -1276,14 +1313,19 @@ class Physics(Model):
 
         # ======================================================================
 
-        # Total ion density
+        # Total ion density. When p/B are fuel fractions they are already in
+        # nd_plasma_fuel_ions_vol_avg; only add them separately on the legacy path.
         self.data.physics.nd_plasma_ions_total_vol_avg = (
             self.data.physics.nd_plasma_fuel_ions_vol_avg
             + self.data.physics.nd_plasma_alphas_thermal_vol_avg
-            + self.data.physics.nd_plasma_protons_vol_avg
             + self.data.physics.nd_beam_ions
             + self.data.physics.nd_plasma_impurities_vol_avg
         )
+        if not use_pb_fuel_fractions:
+            self.data.physics.nd_plasma_ions_total_vol_avg += (
+                self.data.physics.nd_plasma_protons_vol_avg
+                + self.data.physics.nd_plasma_boron11_vol_avg
+            )
 
         # ======================================================================
 
@@ -1318,6 +1360,12 @@ class Physics(Model):
                 ).squeeze()
                 ** 2
             )
+        # Boron-11 (Z = 5) contribution to Z_eff (works for fuel and legacy paths)
+        self.data.physics.n_charge_plasma_effective_vol_avg += (
+            25.0
+            * self.data.physics.nd_plasma_boron11_vol_avg
+            / self.data.physics.nd_plasma_electrons_vol_avg
+        )
 
         # ======================================================================
 
@@ -1346,11 +1394,13 @@ class Physics(Model):
 
         # ======================================================================
 
-        # Average atomic masses of injected fuel species
+        # Average atomic masses of injected fuel species (5 fuel ions)
         self.data.physics.m_fuel_amu = (
             (constants.M_DEUTERON_AMU * self.data.physics.f_plasma_fuel_deuterium)
             + (constants.M_TRITON_AMU * self.data.physics.f_plasma_fuel_tritium)
             + (constants.M_HELION_AMU * self.data.physics.f_plasma_fuel_helium3)
+            + (constants.M_PROTON_AMU * self.data.physics.f_plasma_fuel_protium)
+            + (constants.M_BORON11_AMU * self.data.physics.f_plasma_fuel_boron11)
         )
 
         # ======================================================================
@@ -1363,7 +1413,8 @@ class Physics(Model):
 
         # ======================================================================
 
-        # Average mass of all ions
+        # Average mass of all ions. p/B mass is in m_fuel_amu when they are fuel
+        # fractions; only add density fields separately on the legacy path.
         self.data.physics.m_ions_total_amu = (
             (
                 self.data.physics.m_fuel_amu
@@ -1373,9 +1424,15 @@ class Physics(Model):
                 constants.M_ALPHA_AMU
                 * self.data.physics.nd_plasma_alphas_thermal_vol_avg
             )
-            + (self.data.physics.nd_plasma_protons_vol_avg * constants.M_PROTON_AMU)
             + (self.data.physics.m_beam_amu * self.data.physics.nd_beam_ions)
         )
+        if not use_pb_fuel_fractions:
+            self.data.physics.m_ions_total_amu += (
+                self.data.physics.nd_plasma_protons_vol_avg * constants.M_PROTON_AMU
+            ) + (
+                self.data.physics.nd_plasma_boron11_vol_avg
+                * constants.M_BORON11_AMU
+            )
         for species in IonSpecies:
             if not species.is_impurity:
                 continue
@@ -1417,6 +1474,11 @@ class Physics(Model):
                 / constants.M_ALPHA_AMU
             )
             + (self.data.physics.nd_plasma_protons_vol_avg / constants.M_PROTON_AMU)
+            + (
+                25.0
+                * self.data.physics.nd_plasma_boron11_vol_avg
+                / constants.M_BORON11_AMU
+            )
             + (
                 (1.0 - self.data.current_drive.f_beam_tritium)
                 * self.data.physics.nd_beam_ions
