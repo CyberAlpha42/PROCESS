@@ -6,6 +6,9 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from process.core.io.plot.summary.common import (
+    ion_electron_temperature_ratio_from_mfile,
+)
 from process.core.io.plot.summary.profiles.misc import profiles_with_pedestal
 from process.models.physics.bootstrap_current import SauterBootstrapCurrent
 
@@ -32,7 +35,7 @@ def plot_sauter_bootstrap_summary(fig: plt.Figure, mfile: MFile, scan: int):
         roa=rho,
         temp_plasma_electron_profile_kev=temp_electron_profile_kev,
         temp_plasma_ion_profile_kev=temp_electron_profile_kev
-        * mfile.get("f_temp_plasma_ion_electron"),
+        * ion_electron_temperature_ratio_from_mfile(mfile, scan),
         nd_plasma_ions_total_vol_avg=mfile.get("nd_plasma_ions_total_vol_avg"),
         nd_plasma_electrons_vol_avg=mfile.get("nd_plasma_electrons_vol_avg"),
         q0=mfile.get("q0"),

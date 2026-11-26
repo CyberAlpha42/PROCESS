@@ -8,7 +8,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from process.core import constants
-from process.core.io.plot.summary.common import add_panel, add_symbol, box_style
+from process.core.io.plot.summary.common import (
+    add_panel,
+    add_symbol,
+    box_style,
+    ion_electron_temperature_ratio_from_mfile,
+)
 from process.core.io.plot.summary.plasma.physics import reaction_plot_grid
 from process.core.io.plot.summary.profiles.misc import (
     interp1d_profile,
@@ -453,7 +458,14 @@ def plot_t_profiles(prof, demo_ranges: bool, mfile: MFile, scan: int):
     temp_plasma_separatrix_electron_kev = mfile.get(
         "temp_plasma_separatrix_electron_kev", scan=scan
     )
+    # Keep prescribed f_temp for judgment/compatibility; plot with actual ratio
+    # so independent Ti (f_temp=0 / IV8) is not drawn as zero.
     f_temp_plasma_ion_electron = mfile.get("f_temp_plasma_ion_electron", scan=scan)
+    ion_electron_ratio = (
+        float(f_temp_plasma_ion_electron)
+        if f_temp_plasma_ion_electron > 0.0
+        else ion_electron_temperature_ratio_from_mfile(mfile, scan)
+    )
     tbeta = mfile.get("tbeta", scan=scan)
     te0 = mfile.get("temp_plasma_electron_on_axis_kev", scan=scan)
 
@@ -478,7 +490,7 @@ def plot_t_profiles(prof, demo_ranges: bool, mfile: MFile, scan: int):
         rho = np.append(rho1, rho2)
         te = te0 * (1 - rho**2) ** alphat
     prof.plot(rho, te, color="blue", label="$T_{e}$")
-    prof.plot(rho, te[:] * f_temp_plasma_ion_electron, color="red", label="$T_{i}$")
+    prof.plot(rho, te[:] * ion_electron_ratio, color="red", label="$T_{i}$")
     prof.legend()
 
     # Ranges
@@ -535,7 +547,7 @@ def plot_t_profiles(prof, demo_ranges: bool, mfile: MFile, scan: int):
             rf" {temp_plasma_pedestal_electron_kev:.3f} keV"
             r"$  \hspace{3} \frac{\langle T_i \rangle}{\langle T_e"
             r" \rangle}$: "
-            f"{f_temp_plasma_ion_electron:.3f}   "
+            f"{ion_electron_ratio:.3f}   "
             "$\\hspace{4} T_{\\text{i,0}}$:"
             f" {mfile.get('temp_plasma_ion_on_axis_kev', scan=scan):.3f} keV"
         ),

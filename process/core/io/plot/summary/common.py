@@ -32,11 +32,30 @@ __all__ = [
     "box_style",
     "color_key",
     "get_pulse_timings",
+    "ion_electron_temperature_ratio_from_mfile",
     "load_plot_image",
     "place_plot_image",
     "setup_axis",
     "text_layout",
 ]
+
+
+def ion_electron_temperature_ratio_from_mfile(mfile: MFile, scan: int) -> float:
+    """Return the Ti/Te ratio used by summary plots and post-processing.
+
+    A positive ``f_temp_plasma_ion_electron`` is the prescribed ratio.
+    Zero means Ti is independent (for example iteration variable 8), so the
+    ratio is taken from volume-average Ti/Te (or 0 when Te is zero).
+    """
+    prescribed = mfile.get("f_temp_plasma_ion_electron", scan=scan)
+    if prescribed > 0.0:
+        return float(prescribed)
+
+    te = mfile.get("temp_plasma_electron_vol_avg_kev", scan=scan)
+    ti = mfile.get("temp_plasma_ion_vol_avg_kev", scan=scan)
+    if te:
+        return float(ti / te)
+    return 0.0
 
 
 def load_plot_image(name: str):
