@@ -12,7 +12,17 @@ from scipy import integrate
 from process.core import constants
 from process.core import process_output as po
 from process.core.model import Model
+from process.models.physics.p11b_cross_sections import (
+    P11B_GAMOW_ENERGY_MEV,
+    P11B_REDUCED_MASS_MEV,
+    get_p11b_cross_section_model,
+)
 from process.models.physics.profiles import calculate_vol_avg_of_profile
+from process.models.physics.reactivity import (
+    interpolate_reactivity_loglog,
+    maxwellian_reactivity,
+    tabulate_reactivity,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1877,3 +1887,125 @@ def _beam_fusion_cross_section(vrelsq: float) -> float:
     t1 = a2 / (1.0 + (a3 * e_beam_kev - a4) ** 2) + a5
     t2 = e_beam_kev * (np.exp(a1 / np.sqrt(e_beam_kev)) - 1.0)
     return 1.0e-24 * t1 / t2
+
+
+# =============================================================================
+# Proton - Boron-11 reactivity
+# =============================================================================
+#
+# p + 11B --> 3 alpha + 8.683 MeV
+#
+# Cross-section models live in :mod:`process.models.physics.p11b_cross_sections`
+# (plugin registry; default Wang et al. 2026). Unlike Bosch–Hale (closed-form
+# ⟨σv⟩ fits for DT/DHe3/DD), p–¹¹B uses the shared Maxwellian σ×f integrator
+# in :mod:`process.models.physics.reactivity`:
+#     <sigma v> = sqrt(8 kT / (pi mu)) * integral_0^inf sigma(x kT) x e^-x dx.
+#
+# Reactivity tables are cached per ``i_p11b_xsec_model`` on 0.5–3000 keV.
+
+_P11B_T_MIN_KEV = 0.5
+_P11B_T_MAX_KEV = 3000.0
+_P11B_TABLES: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+_P11B_T_CLIP_WARNED: set[int] = set()
+
+
+def p11b_s_factor(energy_mev, model=None):
+    """Astrophysical S-factor of p-11B [MeV b].
+
+    Parameters
+    ----------
+    energy_mev :
+        Centre-of-mass energy [MeV], scalar or array.
+    model :
+        ``i_p11b_xsec_model`` index, model key, or
+        :class:`~process.models.physics.p11b_cross_sections.P11BCrossSectionModel`.
+        Default = Wang 2026.
+
+    Returns
+    -------
+    :
+        S-factor [MeV b], zero outside the model's fitted energy range.
+    """
+    return get_p11b_cross_section_model(model).s_factor(energy_mev)
+
+
+def p11b_cross_section(energy_mev, model=None, *, warn_out_of_range: bool = True):
+    """p-11B fusion cross-section [m^2] for centre-of-mass energy in MeV."""
+    return get_p11b_cross_section_model(model).cross_section(
+        energy_mev, warn_out_of_range=warn_out_of_range
+    )
+
+
+def _p11b_reactivity_direct(t_kev, model=None):
+    """Maxwellian p-11B reactivity [m^3/s] via σ(E)×Maxwellian quadrature."""
+    xsec = get_p11b_cross_section_model(model)
+
+    def _sigma(energy_mev):
+        return xsec.cross_section(energy_mev, warn_out_of_range=False)
+
+    return maxwellian_reactivity(
+        t_kev, _sigma, xsec.reduced_mass_mev, n_quad=160
+    )
+
+
+def _p11b_reactivity_table(model=None):
+    """Build (and cache per model) the p-11B reactivity interpolation table."""
+    xsec = get_p11b_cross_section_model(model)
+    model_id = xsec.index
+    if model_id not in _P11B_TABLES:
+
+        def _sigma(energy_mev):
+            return xsec.cross_section(energy_mev, warn_out_of_range=False)
+
+        _P11B_TABLES[model_id] = tabulate_reactivity(
+            _sigma,
+            xsec.reduced_mass_mev,
+            _P11B_T_MIN_KEV,
+            _P11B_T_MAX_KEV,
+            n_points=400,
+            n_quad=160,
+        )
+    return _P11B_TABLES[model_id]
+
+
+def clear_p11b_reactivity_tables() -> None:
+    """Drop cached reactivity tables (for tests / model reloads)."""
+    _P11B_TABLES.clear()
+    _P11B_T_CLIP_WARNED.clear()
+
+
+def p11b_reactivity(t_kev, model=None):
+    """Maxwellian p-11B reactivity <sigma v> [m^3/s].
+
+    Uses the shared :func:`~process.models.physics.reactivity.maxwellian_reactivity`
+    integrator (velocity distribution × cross-section at given T), tabulated
+    per cross-section model for optimiser speed.
+
+    Parameters
+    ----------
+    t_kev :
+        Ion temperature [keV], scalar or array. Values outside the tabulated
+        0.5-3000 keV range are clipped (with a one-shot warning per model).
+    model :
+        ``i_p11b_xsec_model`` index / key / model instance. Default = Wang 2026.
+
+    Returns
+    -------
+    :
+        Reactivity [m^3/s].
+    """
+    xsec = get_p11b_cross_section_model(model)
+    temperatures, reactivities = _p11b_reactivity_table(xsec)
+    query = np.asarray(t_kev, dtype=float)
+    if np.any(query < temperatures[0]) or np.any(query > temperatures[-1]):
+        if xsec.index not in _P11B_T_CLIP_WARNED:
+            _P11B_T_CLIP_WARNED.add(xsec.index)
+            logger.warning(
+                "p-11B reactivity model %s (%s): ion temperature clipped to "
+                "[%.1f, %.1f] keV tabulated range.",
+                xsec.index,
+                xsec.key,
+                temperatures[0],
+                temperatures[-1],
+            )
+    return interpolate_reactivity_loglog(t_kev, temperatures, reactivities)
