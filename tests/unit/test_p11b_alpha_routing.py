@@ -9,7 +9,7 @@ from process.core.input import INPUT_VARIABLES
 from process.core.solver.constraints import ConstraintManager
 from process.data_structure.physics_variables import PlasmaIgnitionModel
 from process.models.physics import fusion_reactions as reactions
-from process.models.physics.exhaust import Exhaust
+from process.models.physics.exhaust import PlasmaExhaust
 from process.models.physics.physics import (
     Physics,
     PlasmaBeta,
@@ -118,7 +118,7 @@ def test_alpha_extraction_conservation_and_constraints():
         p_hcd_injected_total_mw=20.0,
         f_alpha_extracted=f_ext,
     )
-    p_sep = Exhaust.calculate_separatrix_power(
+    p_sep = PlasmaExhaust.calculate_separatrix_power(
         f_p_alpha_plasma_deposited=f_dep,
         p_alpha_total_mw=p_alpha_total_mw,
         p_non_alpha_charged_mw=p_non_alpha_charged_mw,
