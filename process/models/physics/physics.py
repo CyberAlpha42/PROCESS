@@ -166,6 +166,99 @@ def rether(
 
 
 @nb.jit(nopython=True, cache=True)
+def is_p11b_fuel(
+    f_plasma_fuel_protium: float,
+    f_plasma_fuel_boron11: float,
+    nd_plasma_protons_vol_avg: float = 0.0,
+    nd_plasma_boron11_vol_avg: float = 0.0,
+) -> bool:
+    """Return True when p-11B fuel species are active in the plasma."""
+    return (f_plasma_fuel_protium > 0.0 and f_plasma_fuel_boron11 > 0.0) or (
+        nd_plasma_protons_vol_avg > 0.0 and nd_plasma_boron11_vol_avg > 0.0
+    )
+
+
+def alpha_birth_energy_j(
+    f_plasma_fuel_protium: float,
+    f_plasma_fuel_boron11: float,
+    f_plasma_fuel_deuterium: float,
+    f_plasma_fuel_tritium: float,
+    nd_plasma_protons_vol_avg: float = 0.0,
+    nd_plasma_boron11_vol_avg: float = 0.0,
+) -> float:
+    """Return representative alpha birth energy [J] for the active fuel mix.
+
+    Pure p-11B uses the mean 3-alpha birth energy (~2.894 MeV); D-T / D-D /
+    D-3He and mixed D-T cases use the D-T alpha birth energy (~3.517 MeV).
+    """
+    if (
+        is_p11b_fuel(
+            f_plasma_fuel_protium,
+            f_plasma_fuel_boron11,
+            nd_plasma_protons_vol_avg,
+            nd_plasma_boron11_vol_avg,
+        )
+        and f_plasma_fuel_deuterium <= 0.0
+        and f_plasma_fuel_tritium <= 0.0
+    ):
+        return constants.P_B11_ALPHA_ENERGY
+    return constants.DT_ALPHA_ENERGY
+
+
+def calculate_alpha_critical_energy_kev(
+    temp_electron_kev: float,
+    z_eff_mass_weighted: float,
+) -> float:
+    """Calculate the Stix critical energy E_c [keV] for alpha slowing-down.
+
+    E_c = 14.8 * A_alpha * T_e * (sum_j n_j Z_j^2 / (n_e A_j))^(2/3).
+    """
+    if temp_electron_kev <= 0.0 or z_eff_mass_weighted <= 0.0:
+        return 0.0
+    return (
+        14.8
+        * constants.M_ALPHA_AMU
+        * temp_electron_kev
+        * (z_eff_mass_weighted ** (2.0 / 3.0))
+    )
+
+
+def calculate_alpha_heating_fractions_stix(
+    temp_electron_kev: float,
+    e_alpha_kev: float,
+    z_eff_mass_weighted: float,
+) -> tuple[float, float]:
+    """Calculate classical Stix slowing-down alpha heating fractions (f_e, f_i).
+
+    Integrates the classical Coulomb slowing-down split from birth energy
+    ``e_alpha_kev`` down to thermal energy:
+        f_i(x) = (1/x) * integral_0^x du / (1 + u^(3/2)),  x = E_alpha / E_c.
+
+    Returns ``(f_alpha_electron, f_alpha_ion)`` with ``f_e + f_i = 1``.
+    """
+    if e_alpha_kev <= 0.0:
+        return 0.0, 1.0
+    e_crit_kev = calculate_alpha_critical_energy_kev(
+        temp_electron_kev=temp_electron_kev,
+        z_eff_mass_weighted=z_eff_mass_weighted,
+    )
+    if e_crit_kev <= 0.0:
+        return 1.0, 0.0
+
+    x = e_alpha_kev / e_crit_kev
+    if x < 1.0e-8:
+        f_ion = 1.0 - 0.4 * (x**1.5)
+    else:
+        y = np.sqrt(x)
+        f_ion = (
+            np.log((1.0 - y + x) / ((1.0 + y) ** 2)) / 3.0
+            + (2.0 / np.sqrt(3.0))
+            * (np.arctan((2.0 * y - 1.0) / np.sqrt(3.0)) + np.pi / 6.0)
+        ) / x
+    f_ion = float(np.clip(f_ion, 0.0, 1.0))
+    return 1.0 - f_ion, f_ion
+
+
 def ps_fraction_scene(beta: float) -> float:
     """Calculate the Pfirsch-Schlüter fraction based on the SCENE fit by Tim Hender
     2019.
@@ -688,6 +781,17 @@ class Physics(Model):
             self.data.physics.vol_plasma,
             self.data.physics.pden_plasma_alpha_vol_avg_mw,
             self.data.physics.f_p_alpha_plasma_deposited,
+            self.data.physics.f_alpha_extracted,
+        )
+        self.data.physics.p_alpha_extracted_mw = (
+            self.data.physics.f_p_alpha_plasma_deposited
+            * self.data.physics.f_alpha_extracted
+            * self.data.physics.p_alpha_total_mw
+        )
+        self.data.physics.p_alpha_plasma_mw = (
+            self.data.physics.f_p_alpha_plasma_deposited
+            * (1.0 - self.data.physics.f_alpha_extracted)
+            * self.data.physics.p_alpha_total_mw
         )
 
         # Calculate beta quantities.
@@ -758,6 +862,7 @@ class Physics(Model):
                 p_hcd_injected_total_mw=pinj,
                 p_plasma_ohmic_mw=self.data.physics.p_plasma_ohmic_mw,
                 p_plasma_rad_mw=self.data.physics.p_plasma_rad_mw,
+                f_alpha_extracted=self.data.physics.f_alpha_extracted,
             )
         )
 
@@ -1040,6 +1145,7 @@ class Physics(Model):
                 p_non_alpha_charged_mw=self.data.physics.p_non_alpha_charged_mw,
                 p_plasma_ohmic_mw=self.data.physics.p_plasma_ohmic_mw,
                 p_hcd_injected_total_mw=self.data.current_drive.p_hcd_injected_total_mw,
+                f_alpha_extracted=self.data.physics.f_alpha_extracted,
             )
         )
         self.data.physics.f_p_plasma_separatrix_rad = (
@@ -1385,31 +1491,6 @@ class Physics(Model):
 
         # ======================================================================
 
-        # Fraction of alpha energy to ions and electrons
-        # From Max Fenstermacher
-        # (used with electron and ion power balance equations only)
-        # No consideration of pden_non_alpha_charged_mw here...
-
-        # f_temp_plasma_electron_density_vol_avg now calculated in plasma_profiles,
-        # after the very first call of plasma_composition; use old parabolic profile
-        # estimate in this case.
-        if self.data.physics.first_call == 1:
-            pc = (
-                (1.0 + self.data.physics.alphan)
-                * (1.0 + self.data.physics.alphat)
-                / (1.0 + self.data.physics.alphan + self.data.physics.alphat)
-            )
-            self.data.physics.first_call = 0
-        else:
-            pc = self.data.physics.f_temp_plasma_electron_density_vol_avg
-
-        self.data.physics.f_alpha_electron = 0.88155 * np.exp(
-            -self.data.physics.temp_plasma_electron_vol_avg_kev * pc / 67.4036
-        )
-        self.data.physics.f_alpha_ion = 1.0 - self.data.physics.f_alpha_electron
-
-        # ======================================================================
-
         # Average atomic masses of injected fuel species (5 fuel ions)
         self.data.physics.m_fuel_amu = (
             (constants.M_DEUTERON_AMU * self.data.physics.f_plasma_fuel_deuterium)
@@ -1521,6 +1602,76 @@ class Physics(Model):
                 ).squeeze()
                 ** 2
                 / species.mass_amu
+            )
+
+        # ======================================================================
+
+        # Fraction of alpha energy to ions and electrons
+        # (used with electron and ion power balance equations only)
+        # f_temp_plasma_electron_density_vol_avg is calculated in plasma_profiles,
+        # after the very first call of plasma_composition; use old parabolic profile
+        # estimate in this case.
+        if self.data.physics.first_call == 1:
+            pc = (
+                (1.0 + self.data.physics.alphan)
+                * (1.0 + self.data.physics.alphat)
+                / (1.0 + self.data.physics.alphan + self.data.physics.alphat)
+            )
+            self.data.physics.first_call = 0
+        else:
+            pc = self.data.physics.f_temp_plasma_electron_density_vol_avg
+
+        temp_electron_dw_kev = (
+            self.data.physics.temp_plasma_electron_vol_avg_kev * pc
+        )
+        p11b_active = is_p11b_fuel(
+            self.data.physics.f_plasma_fuel_protium,
+            self.data.physics.f_plasma_fuel_boron11,
+            self.data.physics.nd_plasma_protons_vol_avg,
+            self.data.physics.nd_plasma_boron11_vol_avg,
+        )
+        split_model = int(self.data.physics.i_alpha_split_model)
+        use_stix_split = split_model == 1 or (split_model == 0 and p11b_active)
+
+        if use_stix_split:
+            e_alpha_kev = (
+                alpha_birth_energy_j(
+                    self.data.physics.f_plasma_fuel_protium,
+                    self.data.physics.f_plasma_fuel_boron11,
+                    self.data.physics.f_plasma_fuel_deuterium,
+                    self.data.physics.f_plasma_fuel_tritium,
+                    self.data.physics.nd_plasma_protons_vol_avg,
+                    self.data.physics.nd_plasma_boron11_vol_avg,
+                )
+                / constants.KILOELECTRON_VOLT
+            )
+            (
+                self.data.physics.f_alpha_electron,
+                self.data.physics.f_alpha_ion,
+            ) = calculate_alpha_heating_fractions_stix(
+                temp_electron_kev=temp_electron_dw_kev,
+                e_alpha_kev=e_alpha_kev,
+                z_eff_mass_weighted=self.data.physics.n_charge_plasma_effective_mass_weighted_vol_avg,
+            )
+        else:
+            # Legacy Max Fenstermacher exponential fit (D-T 3.5 MeV alphas)
+            self.data.physics.f_alpha_electron = 0.88155 * np.exp(
+                -temp_electron_dw_kev / 67.4036
+            )
+            self.data.physics.f_alpha_ion = (
+                1.0 - self.data.physics.f_alpha_electron
+            )
+
+        # Optional alpha channeling redirects plasma-retained alpha power
+        # from electrons to ions while preserving f_alpha_electron + f_alpha_ion = 1.
+        if self.data.physics.f_alpha_channeled_ions > 0.0:
+            self.data.physics.f_alpha_ion = min(
+                1.0,
+                self.data.physics.f_alpha_ion
+                + self.data.physics.f_alpha_channeled_ions,
+            )
+            self.data.physics.f_alpha_electron = (
+                1.0 - self.data.physics.f_alpha_ion
             )
 
         # ======================================================================
@@ -1907,6 +2058,34 @@ class Physics(Model):
             "Fraction of alpha power to ions",
             "(f_alpha_ion)",
             self.data.physics.f_alpha_ion,
+            "OP ",
+        )
+        po.ovarre(
+            self.outfile,
+            "Fraction of deposited alpha power directly extracted",
+            "(f_alpha_extracted)",
+            self.data.physics.f_alpha_extracted,
+            "IP",
+        )
+        po.ovarre(
+            self.outfile,
+            "Additional alpha fraction channeled to ions",
+            "(f_alpha_channeled_ions)",
+            self.data.physics.f_alpha_channeled_ions,
+            "IP",
+        )
+        po.ovarre(
+            self.outfile,
+            "Directly extracted alpha power (MW)",
+            "(p_alpha_extracted_mw)",
+            self.data.physics.p_alpha_extracted_mw,
+            "OP ",
+        )
+        po.ovarre(
+            self.outfile,
+            "Plasma-heating alpha power after extraction (MW)",
+            "(p_alpha_plasma_mw)",
+            self.data.physics.p_alpha_plasma_mw,
             "OP ",
         )
         # Ion and electron transpor are now output belowin power accounting
@@ -3207,6 +3386,7 @@ class Physics(Model):
         p_non_alpha_charged_mw: float,
         p_plasma_ohmic_mw: float,
         p_hcd_injected_total_mw: float,
+        f_alpha_extracted: float = 0.0,
     ) -> float:
         """Calculate the total plasma heating power (Pₕₑₐₜ).
 
@@ -3222,6 +3402,8 @@ class Physics(Model):
             Ohmic heating power (MW).
         p_hcd_injected_total_mw : float
             Total heating power from HCD injection (MW).
+        f_alpha_extracted : float
+            Fraction of deposited alpha power extracted directly.
 
         Returns
         -------
@@ -3229,7 +3411,7 @@ class Physics(Model):
             Total plasma heating power (MW).
         """
         return (
-            f_p_alpha_plasma_deposited * p_alpha_total_mw
+            f_p_alpha_plasma_deposited * (1.0 - f_alpha_extracted) * p_alpha_total_mw
             + p_non_alpha_charged_mw
             + p_plasma_ohmic_mw
             + p_hcd_injected_total_mw
@@ -3491,19 +3673,53 @@ class PlasmaBeta(Model):
         # Fast-alpha beta is calculated here so all tokamak beta calculations are
         # owned by PlasmaBeta.run(). Keep fast_alpha_beta() unchanged because it is
         # also called directly by the stellarator physics model.
-        self.data.physics.beta_fast_alpha = self.fast_alpha_beta(
-            b_plasma_poloidal_average=self.data.physics.b_plasma_surface_poloidal_average,
-            b_plasma_toroidal_on_axis=self.data.physics.b_plasma_toroidal_on_axis,
-            nd_plasma_electrons_vol_avg=self.data.physics.nd_plasma_electrons_vol_avg,
-            nd_plasma_fuel_ions_vol_avg=self.data.physics.nd_plasma_fuel_ions_vol_avg,
-            nd_plasma_ions_total_vol_avg=self.data.physics.nd_plasma_ions_total_vol_avg,
-            temp_plasma_electron_density_weighted_kev=self.data.physics.temp_plasma_electron_density_weighted_kev,
-            temp_plasma_ion_density_weighted_kev=self.data.physics.temp_plasma_ion_density_weighted_kev,
-            pden_alpha_total_vol_avg_mw=self.data.physics.pden_alpha_total_vol_avg_mw,
-            pden_plasma_alpha_vol_avg_mw=self.data.physics.pden_plasma_alpha_vol_avg_mw,
-            i_beta_fast_alpha=self.data.physics.i_beta_fast_alpha,
-            f_plasma_fuel_deuterium=self.data.physics.f_plasma_fuel_deuterium,
-        )
+        # For p-11B plasmas, use classical slowing-down fast-alpha pressure instead
+        # of the D-T IPDG89/Ward empirical fit (which saturates at 0.3*beta_thermal
+        # at high temperatures independent of the actual p-11B alpha source rate).
+        if is_p11b_fuel(
+            self.data.physics.f_plasma_fuel_protium,
+            self.data.physics.f_plasma_fuel_boron11,
+            self.data.physics.nd_plasma_protons_vol_avg,
+            self.data.physics.nd_plasma_boron11_vol_avg,
+        ):
+            e_alpha_kev = (
+                alpha_birth_energy_j(
+                    self.data.physics.f_plasma_fuel_protium,
+                    self.data.physics.f_plasma_fuel_boron11,
+                    self.data.physics.f_plasma_fuel_deuterium,
+                    self.data.physics.f_plasma_fuel_tritium,
+                    self.data.physics.nd_plasma_protons_vol_avg,
+                    self.data.physics.nd_plasma_boron11_vol_avg,
+                )
+                / constants.KILOELECTRON_VOLT
+            )
+            self.data.physics.beta_fast_alpha = (
+                self.calculate_fast_alpha_beta_slowing_down(
+                    b_plasma_total=self.data.physics.b_plasma_total,
+                    nd_plasma_electrons_vol_avg=self.data.physics.nd_plasma_electrons_vol_avg,
+                    temp_plasma_electron_density_weighted_kev=self.data.physics.temp_plasma_electron_density_weighted_kev,
+                    ion_electron_coulomb_log=self.data.physics.dlamie,
+                    n_charge_plasma_effective_mass_weighted_vol_avg=self.data.physics.n_charge_plasma_effective_mass_weighted_vol_avg,
+                    fusden_alpha_total_vol_avg=self.data.physics.fusden_alpha_total_vol_avg,
+                    e_alpha_kev=e_alpha_kev,
+                    f_p_alpha_plasma_deposited=self.data.physics.f_p_alpha_plasma_deposited,
+                    f_alpha_extracted=self.data.physics.f_alpha_extracted,
+                )
+            )
+        else:
+            self.data.physics.beta_fast_alpha = self.fast_alpha_beta(
+                b_plasma_poloidal_average=self.data.physics.b_plasma_surface_poloidal_average,
+                b_plasma_toroidal_on_axis=self.data.physics.b_plasma_toroidal_on_axis,
+                nd_plasma_electrons_vol_avg=self.data.physics.nd_plasma_electrons_vol_avg,
+                nd_plasma_fuel_ions_vol_avg=self.data.physics.nd_plasma_fuel_ions_vol_avg,
+                nd_plasma_ions_total_vol_avg=self.data.physics.nd_plasma_ions_total_vol_avg,
+                temp_plasma_electron_density_weighted_kev=self.data.physics.temp_plasma_electron_density_weighted_kev,
+                temp_plasma_ion_density_weighted_kev=self.data.physics.temp_plasma_ion_density_weighted_kev,
+                pden_alpha_total_vol_avg_mw=self.data.physics.pden_alpha_total_vol_avg_mw,
+                pden_plasma_alpha_vol_avg_mw=self.data.physics.pden_plasma_alpha_vol_avg_mw,
+                i_beta_fast_alpha=self.data.physics.i_beta_fast_alpha,
+                f_plasma_fuel_deuterium=self.data.physics.f_plasma_fuel_deuterium,
+            )
 
         # Total beta is derived from the thermal and fast-particle components.
         self.data.physics.beta_total_vol_avg = (
@@ -4144,13 +4360,86 @@ class PlasmaBeta(Model):
                 )
 
             fact = max(fact, 0.0)
-            fact2 = pden_alpha_total_vol_avg_mw / pden_plasma_alpha_vol_avg_mw
+            fact2 = (
+                0.0
+                if pden_plasma_alpha_vol_avg_mw <= 0.0
+                else pden_alpha_total_vol_avg_mw / pden_plasma_alpha_vol_avg_mw
+            )
             beta_fast_alpha = beta_thermal * fact * fact2
 
         else:  # negligible alpha production, alpha_power_density = p_beam_alpha_mw = 0
             beta_fast_alpha = 0.0
 
         return beta_fast_alpha
+
+    @staticmethod
+    def calculate_fast_alpha_beta_slowing_down(
+        b_plasma_total: float,
+        nd_plasma_electrons_vol_avg: float,
+        temp_plasma_electron_density_weighted_kev: float,
+        ion_electron_coulomb_log: float,
+        n_charge_plasma_effective_mass_weighted_vol_avg: float,
+        fusden_alpha_total_vol_avg: float,
+        e_alpha_kev: float,
+        f_p_alpha_plasma_deposited: float = 1.0,
+        f_alpha_extracted: float = 0.0,
+    ) -> float:
+        """Calculate fast-alpha beta from classical Spitzer slowing-down pressure.
+
+        Uses the same Deng & Emmert / Houlberg slowing-down pressure integral as
+        neutral-beam fast ions, scaled for alpha particles (Z_alpha = 2, A_alpha ~ 4)
+        with effective slowing-down source rate
+        ``S_alpha_eff = fusden_alpha_total_vol_avg * f_dep * (1 - f_ext)``.
+        """
+        if (
+            b_plasma_total <= 0.0
+            or nd_plasma_electrons_vol_avg <= 0.0
+            or temp_plasma_electron_density_weighted_kev <= 0.0
+            or ion_electron_coulomb_log <= 0.0
+            or fusden_alpha_total_vol_avg <= 0.0
+            or e_alpha_kev <= 0.0
+        ):
+            return 0.0
+
+        s_alpha_eff = (
+            fusden_alpha_total_vol_avg
+            * f_p_alpha_plasma_deposited
+            * (1.0 - f_alpha_extracted)
+        )
+        if s_alpha_eff <= 0.0:
+            return 0.0
+
+        # Spitzer alpha momentum slowing-down time on electrons [s] (Z_alpha = 2)
+        t_alpha_slow = (
+            1.99e19
+            * (constants.M_ALPHA_AMU / 4.0)
+            * (
+                temp_plasma_electron_density_weighted_kev**1.5
+                / nd_plasma_electrons_vol_avg
+            )
+            / ion_electron_coulomb_log
+        )
+        e_crit_kev = calculate_alpha_critical_energy_kev(
+            temp_electron_kev=temp_plasma_electron_density_weighted_kev,
+            z_eff_mass_weighted=n_charge_plasma_effective_mass_weighted_vol_avg,
+        )
+        if e_crit_kev <= 0.0:
+            u_fast_alpha_j_m3 = (
+                0.5
+                * s_alpha_eff
+                * t_alpha_slow
+                * (e_alpha_kev * constants.KILOELECTRON_VOLT)
+            )
+        else:
+            u_fast_alpha_j_m3 = (
+                s_alpha_eff
+                * t_alpha_slow
+                * (e_crit_kev * constants.KILOELECTRON_VOLT)
+                * reactions.fast_ion_pressure_integral(e_alpha_kev, e_crit_kev)
+            )
+
+        p_fast_alpha_pa = (2.0 / 3.0) * u_fast_alpha_j_m3
+        return 2.0 * constants.RMU0 * p_fast_alpha_pa / (b_plasma_total**2)
 
     def output_beta_information(self):
         """Output beta information to file."""
@@ -5012,7 +5301,14 @@ class DetailedPhysics(Model):
 
         self.data.physics.vel_plasma_alpha_birth = (
             self.calculate_relativistic_particle_speed(
-                e_kinetic=constants.DT_ALPHA_ENERGY,
+                e_kinetic=alpha_birth_energy_j(
+                    self.data.physics.f_plasma_fuel_protium,
+                    self.data.physics.f_plasma_fuel_boron11,
+                    self.data.physics.f_plasma_fuel_deuterium,
+                    self.data.physics.f_plasma_fuel_tritium,
+                    self.data.physics.nd_plasma_protons_vol_avg,
+                    self.data.physics.nd_plasma_boron11_vol_avg,
+                ),
                 mass=constants.ALPHA_MASS,
             )
         )

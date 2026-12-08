@@ -1480,6 +1480,12 @@ class Power(Model):
         po.oblnkl(self.outfile)
         po.ovarre(
             self.outfile,
+            "Direct alpha conversion electric power [MWe]",
+            "(p_plant_electric_alpha_mw)",
+            self.data.heat_transport.p_plant_electric_alpha_mw,
+        )
+        po.ovarre(
+            self.outfile,
             "Total electric power produced [MWe]",
             "(p_plant_electric_gross_mw)",
             self.data.heat_transport.p_plant_electric_gross_mw,
@@ -1709,6 +1715,12 @@ class Power(Model):
             + self.data.fwbs.p_tf_nuclear_heat_mw
         )
 
+        # Direct energy conversion of extracted alpha power (bypasses thermal cycle)
+        self.data.heat_transport.p_plant_electric_alpha_mw = (
+            self.data.heat_transport.eta_alpha_electric
+            * self.data.physics.p_alpha_extracted_mw
+        )
+
         #  Calculate powers relevant to a power-producing plant
         if self.data.costs.ireactor == 1:
             #  Gross electric power
@@ -1733,6 +1745,10 @@ class Power(Model):
                     self.data.heat_transport.p_plant_primary_heat_mw
                     * self.data.heat_transport.eta_turbine
                 )
+
+            self.data.heat_transport.p_plant_electric_gross_mw += (
+                self.data.heat_transport.p_plant_electric_alpha_mw
+            )
 
             # Total lost thermal power in the turbine
             self.data.power.p_turbine_loss_mw = (

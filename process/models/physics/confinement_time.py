@@ -159,7 +159,9 @@ class PlasmaConfinementTime(Model):
 
         # Calculate heating power (MW)
         p_plasma_heating_mw = (
-            self.data.physics.f_p_alpha_plasma_deposited * p_alpha_total_mw
+            self.data.physics.f_p_alpha_plasma_deposited
+            * (1.0 - self.data.physics.f_alpha_extracted)
+            * p_alpha_total_mw
             + p_non_alpha_charged_mw
             + self.data.physics.p_plasma_ohmic_mw
         )
@@ -1124,6 +1126,7 @@ class PlasmaConfinementTime(Model):
                 confinement_time_data.pden_electron_transport_loss_mw
                 + confinement_time_data.pden_ion_transport_loss_mw
                 - self.data.physics.f_p_alpha_plasma_deposited
+                * (1.0 - self.data.physics.f_alpha_extracted)
                 * self.data.physics.pden_alpha_total_vol_avg_mw
                 - self.data.physics.pden_non_alpha_charged_mw
                 - self.data.physics.pden_plasma_ohmic_mw

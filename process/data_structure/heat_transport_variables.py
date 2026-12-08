@@ -29,6 +29,9 @@ class HeatTransportData:
 
     etath_liq: float = 0.35
 
+    eta_alpha_electric: float = 0.5
+    """Direct energy conversion efficiency from extracted alpha power to electricity"""
+
     fachtmw: float = 0.0
     """facility heat removal (MW)"""
 
@@ -117,6 +120,9 @@ class HeatTransportData:
 
     p_plant_electric_gross_mw: float = 0.0
     """gross electric power (MW)"""
+
+    p_plant_electric_alpha_mw: float = 0.0
+    """gross electric power from directly extracted alpha power (MW)"""
 
     p_hcd_electric_loss_mw: float = 0.0
     """power dissipated in heating and current drive system (MW)"""

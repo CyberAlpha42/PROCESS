@@ -125,6 +125,7 @@ class PlasmaExhaust(Model):
         p_hcd_injected_total_mw: float,
         p_plasma_ohmic_mw: float,
         p_plasma_rad_mw: float,
+        f_alpha_extracted: float = 0.0,
     ) -> float:
         """
         Calculate the power crossing the separatrix (Pₛₑₚ).
@@ -150,7 +151,7 @@ class PlasmaExhaust(Model):
             Power crossing the separatrix [MW].
         """
         return (
-            f_p_alpha_plasma_deposited * p_alpha_total_mw
+            f_p_alpha_plasma_deposited * (1.0 - f_alpha_extracted) * p_alpha_total_mw
             + p_non_alpha_charged_mw
             + p_hcd_injected_total_mw
             + p_plasma_ohmic_mw

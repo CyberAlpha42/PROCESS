@@ -910,6 +910,23 @@ class PhysicsData:
     f_alpha_ion: float = 0.0
     """fraction of alpha power to ions"""
 
+    i_alpha_split_model: int = 0
+    """Switch for alpha electron/ion heating split model:
+    - =0 auto (legacy Fenstermacher for D-T/D-D/D-3He; Stix slowing-down for p-11B)
+    - =1 classical Stix critical-energy slowing-down model
+    - =2 legacy Fenstermacher exponential fit (D-T 3.5 MeV)
+    """
+
+    f_alpha_channeled_ions: float = 0.0
+    """Additional fraction of plasma-retained alpha power redirected from electrons
+    to ions (e.g. Fisch-Rax alpha channeling); clamped so f_alpha_ion <= 1.0.
+    """
+
+    f_alpha_extracted: float = 0.0
+    """Fraction of deposited alpha power (f_p_alpha_plasma_deposited * p_alpha_total_mw)
+    extracted directly (e.g. direct energy conversion) instead of heating the plasma.
+    """
+
     f_plasma_fuel_deuterium: float = 0.5
     """Plasma deuterium fuel fraction"""
 
@@ -1300,6 +1317,12 @@ class PhysicsData:
 
     p_alpha_total_mw: float = 0.0
     """Total alpha power from plasma and beams (MW)"""
+
+    p_alpha_extracted_mw: float = 0.0
+    """Deposited alpha power directly extracted for energy conversion (MW)"""
+
+    p_alpha_plasma_mw: float = 0.0
+    """Deposited alpha power retained to heat the plasma after direct extraction (MW)"""
 
     p_beam_alpha_mw: float = 0.0
     """alpha power from hot neutral beam ions (MW)"""
