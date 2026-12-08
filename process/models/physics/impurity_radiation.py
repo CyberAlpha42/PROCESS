@@ -214,6 +214,52 @@ def init_imp_element(
     data.impurity_radiation.impurity_arr_zav[n_species_index, :] = zav
 
 
+# Relativistic bremsstrahlung coefficient [W * m^3 / keV^(1/2)]
+# (Rider 1995 / Nevins 1998 / Putvinski 2019)
+BREMSSTRAHLUNG_COEFF_W_M3_KEV05 = 5.34e-37
+ELECTRON_REST_ENERGY_KEV = 511.0
+
+
+def calculate_boron11_bremsstrahlung_power_density(
+    nd_electron_profile: np.ndarray,
+    temp_electron_profile_kev: np.ndarray,
+    f_nd_boron11_electron: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Calculate relativistic Boron-11 e-i and plasma e-e bremsstrahlung [W/m³].
+
+    Boron-11 (Z = 5) is absent from the 14-species ADAS table (which jumps from
+    Be Z=4 to C Z=6). Fully stripped B5+ contributes Z^2 = 25 to electron-ion
+    bremsstrahlung. Uses the Putvinski (2019) / Nevins (1998) / Rider (1995)
+    relativistic e-i and e-e bremsstrahlung corrections.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        ``(pden_boron11_ei_w_m3, pden_ee_w_m3)`` profiles in [W/m³].
+    """
+    ne = np.asarray(nd_electron_profile, dtype=float)
+    te = np.maximum(np.asarray(temp_electron_profile_kev, dtype=float), 0.0)
+    if f_nd_boron11_electron <= 0.0:
+        zeros = np.zeros_like(ne, dtype=float)
+        return zeros, zeros
+
+    t = te / ELECTRON_REST_ENERGY_KEV
+    sqrt_te = np.sqrt(te)
+    base = BREMSSTRAHLUNG_COEFF_W_M3_KEV05 * (ne**2) * sqrt_te
+
+    # Relativistic e-i correction factor (Gould / Svensson / Putvinski 2019)
+    f_rel_ei = 1.0 + 0.7936 * t + 1.874 * (t**2)
+    pden_boron11_ei = base * (25.0 * f_nd_boron11_electron) * f_rel_ei
+
+    # Relativistic e-e bremsstrahlung (Rider 1995 / Nevins 1998 / Putvinski 2019)
+    f_rel_ee = np.maximum(
+        (3.0 / np.sqrt(2.0)) * t * (1.0 + 1.1 * t + t**2 - 1.25 * (t**2.5)),
+        0.0,
+    )
+    pden_ee = base * f_rel_ee
+    return pden_boron11_ei, pden_ee
+
+
 def create_f_rad_core_profile(
     rho: np.array, radius_plasma_core_norm: float, f_p_plasma_core_rad_reduction: float
 ) -> np.array:
@@ -535,6 +581,44 @@ class ImpurityRadiation:
     def map_imprad_profile(self):
         """Map imprad_profile() over each impurity element index."""
         list(map(self.imprad_profile, self.imp))
+
+        # Boron-11 (Z = 5) is not in the 14-element IonSpecies table; add its
+        # relativistic e-i bremsstrahlung (Z^2 = 25) and plasma e-e bremsstrahlung
+        # whenever boron-11 is present in the plasma.
+        n_b11 = self.data.physics.nd_plasma_boron11_vol_avg
+        n_e = self.data.physics.nd_plasma_electrons_vol_avg
+        if n_b11 > 0.0 and n_e > 0.0:
+            f_b11 = n_b11 / n_e
+            pden_b11_ei, pden_ee = calculate_boron11_bremsstrahlung_power_density(
+                nd_electron_profile=self.plasma_profile.neprofile.profile_y,
+                temp_electron_profile_kev=self.plasma_profile.teprofile.profile_y,
+                f_nd_boron11_electron=f_b11,
+            )
+            self.pden_impurity_radiation_profile = (
+                self.pden_impurity_radiation_profile + pden_b11_ei + pden_ee
+            )
+            vol = self.data.physics.vol_plasma
+            self.data.physics.p_plasma_rad_boron11_mw = (
+                1.0e-6
+                * calculate_vol_avg_of_profile(
+                    profile_x=self.plasma_profile.neprofile.profile_x,
+                    profile_y=pden_b11_ei,
+                    profile_dx=self.plasma_profile.neprofile.profile_dx,
+                )
+                * vol
+            )
+            self.data.physics.p_plasma_rad_ee_brem_mw = (
+                1.0e-6
+                * calculate_vol_avg_of_profile(
+                    profile_x=self.plasma_profile.neprofile.profile_x,
+                    profile_y=pden_ee,
+                    profile_dx=self.plasma_profile.neprofile.profile_dx,
+                )
+                * vol
+            )
+        else:
+            self.data.physics.p_plasma_rad_boron11_mw = 0.0
+            self.data.physics.p_plasma_rad_ee_brem_mw = 0.0
 
     def imprad_profile(self, imp_element_index: int) -> None:
         """Calculates the impurity radiation losses for given temperature

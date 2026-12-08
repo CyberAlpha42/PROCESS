@@ -1483,6 +1483,12 @@ class PhysicsData:
     p_plasma_rad_beryllium_mw: float = 0.0
     """Plasma radiation power due to beryllium presence [MW]"""
 
+    p_plasma_rad_boron11_mw: float = 0.0
+    """Plasma relativistic e-i bremsstrahlung radiation power due to boron-11 [MW]"""
+
+    p_plasma_rad_ee_brem_mw: float = 0.0
+    """Plasma relativistic e-e bremsstrahlung radiation power (active for p-11B) [MW]"""
+
     p_plasma_rad_carbon_mw: float = 0.0
     """Plasma radiation power due to carbon presence [MW]"""
 

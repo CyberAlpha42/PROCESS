@@ -319,6 +319,20 @@ class PlasmaRadiation(Model):
                 p_mw,
                 "OP ",
             )
+        po.ovarre(
+            self.outfile,
+            "Boron-11 bremsstrahlung radiation power [MW]",
+            "(p_plasma_rad_boron11_mw)",
+            self.data.physics.p_plasma_rad_boron11_mw,
+            "OP ",
+        )
+        po.ovarre(
+            self.outfile,
+            "Relativistic e-e bremsstrahlung radiation power [MW]",
+            "(p_plasma_rad_ee_brem_mw)",
+            self.data.physics.p_plasma_rad_ee_brem_mw,
+            "OP ",
+        )
 
     def calculate_radiation_powers(
         self,
