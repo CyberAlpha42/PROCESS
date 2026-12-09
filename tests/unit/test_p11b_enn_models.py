@@ -6,7 +6,7 @@ import pytest
 from process.core.data_structure.base import DataStructure
 from process.core.input import INPUT_VARIABLES
 from process.data_structure.physics_variables import ConfinementTimeModel
-from process.models.physics.confinement_time import ConfinementTime
+from process.models.physics.confinement_time import PlasmaConfinementTime
 from process.models.physics.fusion_reactions import PlasmaReactions
 from process.models.physics.plasma_profiles import PlasmaProfile
 from process.models.physics.radiation_power import PlasmaRadiation
@@ -36,7 +36,7 @@ def test_kurskiev_st_confinement_time_formula():
         * (kappa**0.78)
         * (p_loss_mw ** (-0.58))
     )
-    actual = ConfinementTime.kurskiev_st_confinement_time(
+    actual = PlasmaConfinementTime.kurskiev_st_confinement_time(
         cur_plasma_ma=ip_ma,
         b_plasma_toroidal_on_axis=bt_t,
         nd_plasma_electron_line_19=nbar19,
