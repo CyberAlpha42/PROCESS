@@ -151,7 +151,7 @@ class PlasmaRadiation(Model):
             "(f_sync_reflect)",
             self.data.physics.f_sync_reflect,
         )
-        po.ovarin(
+        po.ovarre(
             self.outfile,
             "Synchrotron radiation model (0=Albajar, 1=Trubnikov)",
             "(i_sync_rad_model)",
