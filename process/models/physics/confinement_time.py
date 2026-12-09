@@ -964,6 +964,19 @@ class PlasmaConfinementTime(Model):
 
                 # ====================================================================
 
+                # Kurskiev 2022 spherical tokamak H-mode confinement time scaling
+                case ConfinementTimeModel.KURSKIEV_ST:
+                    t_electron_confinement = self.kurskiev_st_confinement_time(
+                        cur_plasma_ma=cur_plasma_ma,
+                        b_plasma_toroidal_on_axis=b_plasma_toroidal_on_axis,
+                        nd_plasma_electron_line_19=nd_plasma_electron_line_19,
+                        p_plasma_loss_mw=p_plasma_loss_mw,
+                        rmajor=rmajor,
+                        kappa_ipb=self.data.physics.kappa_ipb,
+                    )
+
+                # ====================================================================
+
                 case _:
                     raise ProcessValueError(
                         "Illegal value for i_confinement_time",
@@ -4193,4 +4206,53 @@ class PlasmaConfinementTime(Model):
             * b_plasma_toroidal_on_axis**0.11
             * nd_plasma_electron_line_19**0.51
             * p_plasma_loss_mw ** (-0.91)
+        )
+
+    @staticmethod
+    def kurskiev_st_confinement_time(
+        cur_plasma_ma: float,
+        b_plasma_toroidal_on_axis: float,
+        nd_plasma_electron_line_19: float,
+        p_plasma_loss_mw: float,
+        rmajor: float,
+        kappa_ipb: float,
+    ) -> float:
+        """Calculate the Kurskiev 2022 spherical tokamak H-mode confinement time.
+
+        Parameters
+        ----------
+        cur_plasma_ma :
+            Plasma current [MA]
+        b_plasma_toroidal_on_axis :
+            Toroidal magnetic field on axis [T]
+        nd_plasma_electron_line_19 :
+            Line-averaged electron density [10¹⁹ m⁻³]
+        p_plasma_loss_mw :
+            Thermal power lost due to transport through the LCFS [MW]
+        rmajor :
+            Plasma major radius [m]
+        kappa_ipb :
+            IPB plasma elongation [-]
+
+        Returns
+        -------
+        float
+            Kurskiev 2022 ST energy confinement time [s]
+
+        References
+        ----------
+        [1] G. S. Kurskiev et al., "Energy confinement in the spherical tokamak
+            Globus-M2 with a toroidal magnetic field reaching 0.8 T",
+            Nuclear Fusion, vol. 62, no. 1, 016011, 2022.
+        [2] M. S. Liu et al., "ENN's roadmap for proton-boron fusion based on
+            spherical torus", Physics of Plasmas, vol. 31, 062507, 2024.
+        """
+        return (
+            0.066
+            * cur_plasma_ma**0.53
+            * b_plasma_toroidal_on_axis**1.05
+            * nd_plasma_electron_line_19**0.65
+            * rmajor**2.66
+            * kappa_ipb**0.78
+            * p_plasma_loss_mw ** (-0.58)
         )

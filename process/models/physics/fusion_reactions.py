@@ -619,6 +619,10 @@ class PlasmaReactions(Model):
         # Reaction energy [MJ]
         reaction_energy = constants.P_B11_ENERGY / 1.0e6
 
+        # Apply optional reactivity enhancement multiplier (e.g. non-Maxwellian /
+        # cross-section sensitivity factor; default 1.0).
+        sigmav *= self.data.physics.f_p11b_reactivity_mult
+
         # Fusion power density [MW/m^3]
         fusion_power_density = sigmav * n_proton * n_boron * reaction_energy
 
@@ -892,6 +896,13 @@ class PlasmaReactions(Model):
             "(p_plasma_p11b_mw)",
             self.data.physics.pden_plasma_p11b_mw * self.data.physics.vol_plasma,
             "OP ",
+        )
+        po.ovarre(
+            self.outfile,
+            "p-11B reactivity multiplier",
+            "(f_p11b_reactivity_mult)",
+            self.data.physics.f_p11b_reactivity_mult,
+            "IP",
         )
         po.ovarre(
             self.outfile,

@@ -463,6 +463,11 @@ class ConfinementTimeModel(IntEnum):
         f"Paz-Soldan Neg Triang          ({ConfinementMode.L_MODE.abbreviation})",
         ConfinementMode.L_MODE,
     )
+    KURSKIEV_ST = (
+        53,
+        f"Kurskiev 2022 ST               ({ConfinementMode.H_MODE.abbreviation})",
+        ConfinementMode.H_MODE,
+    )
 
     def __new__(cls, value: int, full_name: str, mode: ConfinementMode = None):
         """Create a new instance of ConfinementTimeModel.
@@ -1098,6 +1103,17 @@ class PhysicsData:
     0 = Wang et al. 2026 (default); 1 = Nevins & Swain 2000;
     2 = Tentori & Belloni 2023; 3 = Sikora–Weller lower envelope (Tentori×0.9).
     See ``process.models.physics.p11b_cross_sections``.
+    """
+
+    f_p11b_reactivity_mult: float = 1.0
+    """Multiplier on p-11B fusion reactivity <sigma v> (e.g. non-Maxwellian
+    tail enhancement or cross-section sensitivity factor; default 1.0).
+    """
+
+    i_sync_rad_model: int = 0
+    """Switch for synchrotron radiation model:
+    - =0 Albajar-Fidone 2001 (default, uses on-axis Te0)
+    - =1 Trubnikov relativistic effective-temperature model (better suited to high-Te p-11B)
     """
 
     i_plasma_ignited: int = 0

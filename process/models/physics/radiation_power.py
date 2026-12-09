@@ -70,6 +70,9 @@ class PlasmaRadiation(Model):
             rmajor=self.data.physics.rmajor,
             kappa=self.data.physics.kappa,
             vol_plasma=self.data.physics.vol_plasma,
+            i_sync_rad_model=self.data.physics.i_sync_rad_model,
+            nd_plasma_electrons_vol_avg=self.data.physics.nd_plasma_electrons_vol_avg,
+            temp_plasma_electron_vol_avg_kev=self.data.physics.temp_plasma_electron_vol_avg_kev,
         )
         self.data.physics.pden_plasma_sync_vol_avg_mw = (
             radpwrdata.pden_plasma_sync_vol_avg_mw
@@ -147,6 +150,12 @@ class PlasmaRadiation(Model):
             "Synchrotron wall reflectivity factor",
             "(f_sync_reflect)",
             self.data.physics.f_sync_reflect,
+        )
+        po.ovarin(
+            self.outfile,
+            "Synchrotron radiation model (0=Albajar, 1=Trubnikov)",
+            "(i_sync_rad_model)",
+            self.data.physics.i_sync_rad_model,
         )
         po.ovarre(
             self.outfile,
@@ -348,6 +357,9 @@ class PlasmaRadiation(Model):
         rmajor: float,
         kappa: float,
         vol_plasma: float,
+        i_sync_rad_model: int = 0,
+        nd_plasma_electrons_vol_avg: float = 0.0,
+        temp_plasma_electron_vol_avg_kev: float = 0.0,
     ) -> RadpwrData:
         """Calculate the radiation powers in [MW/m³] by calling relevant routines.
 
@@ -402,20 +414,30 @@ class PlasmaRadiation(Model):
         imp_rad.calculate_imprad()
 
         # Synchrotron radiation power/volume; assumed to be from core only.
-        pden_plasma_sync_vol_avg_mw = self.psync_albajar_fidone(
-            nd_plasma_electron_on_axis=nd_plasma_electron_on_axis,
-            rminor=rminor,
-            b_plasma_toroidal_on_axis=b_plasma_toroidal_on_axis,
-            aspect=aspect,
-            alphan=alphan,
-            alphat=alphat,
-            tbeta=tbeta,
-            temp_plasma_electron_on_axis_kev=temp_plasma_electron_on_axis_kev,
-            f_sync_reflect=f_sync_reflect,
-            rmajor=rmajor,
-            kappa=kappa,
-            vol_plasma=vol_plasma,
-        )
+        if int(i_sync_rad_model) == 1:
+            pden_plasma_sync_vol_avg_mw = self.psync_trubnikov(
+                nd_plasma_electrons_vol_avg=nd_plasma_electrons_vol_avg,
+                temp_plasma_electron_vol_avg_kev=temp_plasma_electron_vol_avg_kev,
+                b_plasma_toroidal_on_axis=b_plasma_toroidal_on_axis,
+                rminor=rminor,
+                kappa=kappa,
+                f_sync_reflect=f_sync_reflect,
+            )
+        else:
+            pden_plasma_sync_vol_avg_mw = self.psync_albajar_fidone(
+                nd_plasma_electron_on_axis=nd_plasma_electron_on_axis,
+                rminor=rminor,
+                b_plasma_toroidal_on_axis=b_plasma_toroidal_on_axis,
+                aspect=aspect,
+                alphan=alphan,
+                alphat=alphat,
+                tbeta=tbeta,
+                temp_plasma_electron_on_axis_kev=temp_plasma_electron_on_axis_kev,
+                f_sync_reflect=f_sync_reflect,
+                rmajor=rmajor,
+                kappa=kappa,
+                vol_plasma=vol_plasma,
+            )
 
         # Total core radiation power/volume.
         pden_plasma_core_rad_reduced_vol_avg_mw = (
@@ -545,3 +567,43 @@ class PlasmaRadiation(Model):
         # it as total
 
         return p_sync_mw / vol_plasma
+
+    @staticmethod
+    def psync_trubnikov(
+        nd_plasma_electrons_vol_avg: float,
+        temp_plasma_electron_vol_avg_kev: float,
+        b_plasma_toroidal_on_axis: float,
+        rminor: float,
+        kappa: float,
+        f_sync_reflect: float,
+    ) -> float:
+        """Calculate synchrotron radiation power density [MW/m³] via Trubnikov formula.
+
+        Relativistic effective-temperature formulation (Trubnikov 1979 / Kukushkin /
+        Xie 2023 / ENN system code) suitable for high-Te p-11B comparison against
+        the D-T-calibrated Albajar (2001) on-axis fit:
+
+            p_sync [MW/m^3] = 4.14e-7 * n_e20^0.5 * T_e^2.5 * B_0^2.5
+                              * (1 - R_w)^0.5 * a_eff^(-0.5) * (1 + 2.5 * T_e / 511)
+        """
+        if (
+            nd_plasma_electrons_vol_avg <= 0.0
+            or temp_plasma_electron_vol_avg_kev <= 0.0
+            or b_plasma_toroidal_on_axis <= 0.0
+            or rminor <= 0.0
+            or kappa <= 0.0
+            or f_sync_reflect >= 1.0
+        ):
+            return 0.0
+
+        ne_vol_20 = 1.0e-20 * nd_plasma_electrons_vol_avg
+        a_eff = rminor * np.sqrt(kappa)
+        return (
+            4.14e-7
+            * (ne_vol_20**0.5)
+            * (temp_plasma_electron_vol_avg_kev**2.5)
+            * (b_plasma_toroidal_on_axis**2.5)
+            * ((1.0 - f_sync_reflect) ** 0.5)
+            * (a_eff**-0.5)
+            * (1.0 + 2.5 * temp_plasma_electron_vol_avg_kev / 511.0)
+        )
