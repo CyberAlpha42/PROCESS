@@ -1,5 +1,7 @@
 """Tests for Kurskiev 2022 ST scaling, p-11B reactivity multiplier, and Trubnikov synchrotron."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -8,7 +10,6 @@ from process.core.input import INPUT_VARIABLES
 from process.data_structure.physics_variables import ConfinementTimeModel
 from process.models.physics.confinement_time import PlasmaConfinementTime
 from process.models.physics.fusion_reactions import PlasmaReactions
-from process.models.physics.plasma_profiles import PlasmaProfile
 from process.models.physics.radiation_power import PlasmaRadiation
 
 
@@ -90,12 +91,17 @@ def test_p11b_reactivity_multiplier_scales_linearly():
     data.physics.temp_plasma_ion_vol_avg_kev = 200.0
     data.physics.f_temp_plasma_ion_electron = 0.0
 
-    profile = PlasmaProfile(data)
     rho = np.linspace(0.0, 1.0, 51)
-    profile.neprofile.profile_x = rho
-    profile.neprofile.profile_dx = float(rho[1] - rho[0])
-    profile.neprofile.profile_y = np.full_like(rho, 2.0e20)
-    profile.tiprofile.profile_y = np.full_like(rho, 200.0)
+    profile = SimpleNamespace(
+        neprofile=SimpleNamespace(
+            profile_x=rho,
+            profile_dx=float(rho[1] - rho[0]),
+            profile_y=np.full_like(rho, 2.0e20),
+        ),
+        tiprofile=SimpleNamespace(
+            profile_y=np.full_like(rho, 200.0),
+        ),
+    )
 
     reactions = PlasmaReactions(profile)
     reactions.data = data
