@@ -704,6 +704,14 @@ class ScrapeOffLayer(Model):
         doi: 10.1016/j.jnucmat.2014.11.076.
 
         """
+        if (
+            p_plasma_separatrix_mw <= 0.0
+            or b_plasma_surface_poloidal_average <= 0.0
+            or nd_plasma_separatrix_electron_19 <= 0.0
+            or rmajor <= 0.0
+        ):
+            return 0.0
+
         return (
             0.12e-3
             * p_plasma_separatrix_mw**0.21

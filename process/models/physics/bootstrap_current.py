@@ -1265,6 +1265,16 @@ class PlasmaBootstrapCurrent(Model):
         plasma profiles," Fusion Engineering and Design, vol. 216, p. 115022,
         Jul. 2025, doi: https://doi.org/10.1016/j.fusengdes.2025.115022.
         """
+        if (
+            nd_plasma_pedestal_electron <= 0.0
+            or n_greenwald <= 0.0
+            or temp_plasma_pedestal_electron_kev <= 0.0
+            or radius_plasma_pedestal_density_norm <= 0.0
+            or q95 <= 0.0
+            or q0 <= 0.0
+        ):
+            return 0.0
+
         return (
             0.789
             * eps**0.606

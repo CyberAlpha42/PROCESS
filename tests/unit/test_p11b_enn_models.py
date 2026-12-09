@@ -116,3 +116,35 @@ def test_p11b_reactivity_multiplier_scales_linearly():
     reactions.p11b_reaction()
     assert reactions.p11b_power_density == pytest.approx(2.5 * p1, rel=1e-12)
     assert reactions.p11b_alpha_rate_density == pytest.approx(2.5 * r1, rel=1e-12)
+
+
+def test_zero_pedestal_separatrix_density_guards():
+    from process.models.physics.bootstrap_current import PlasmaBootstrapCurrent
+    from process.models.physics.scrape_off_layer import ScrapeOffLayer
+
+    assert (
+        ScrapeOffLayer.calculate_scarabosio2015_power_spreading_factor(
+            p_plasma_separatrix_mw=50.0,
+            b_plasma_surface_poloidal_average=1.0,
+            nd_plasma_separatrix_electron_19=0.0,
+            rmajor=3.2,
+        )
+        == 0.0
+    )
+    assert (
+        PlasmaBootstrapCurrent.bootstrap_fraction_sugiyama_h_mode(
+            eps=0.5,
+            beta_poloidal=1.0,
+            alphan=2.0,
+            alphat=2.0,
+            tbeta=2.0,
+            zeff=2.4,
+            q95=5.0,
+            q0=2.0,
+            radius_plasma_pedestal_density_norm=1.0,
+            nd_plasma_pedestal_electron=0.0,
+            n_greenwald=1.0e20,
+            temp_plasma_pedestal_electron_kev=0.0,
+        )
+        == 0.0
+    )
