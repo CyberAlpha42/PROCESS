@@ -16,7 +16,10 @@ from process.core.exceptions import ProcessValueError
 from process.core.model import Model
 from process.data_structure.physics_variables import PlasmaIgnitionModel
 from process.models.engineering.pumping import CoolantType
-from process.models.physics.physics import Physics, rether
+from process.models.physics.physics import (
+    Physics,
+    calculate_ion_electron_equilibration_power_density,
+)
 from process.models.power import PumpingPowerModelTypes
 from process.models.stellarator.build import st_build
 from process.models.stellarator.coils.calculate import st_coil
@@ -2118,16 +2121,18 @@ class Stellarator(Model):
                 / self.data.first_wall.a_fw_total
             )
 
-        # Calculate ion/electron equilibration power
+        # Calculate ion/electron equilibration power from the active radial profiles
 
-        self.data.physics.pden_ion_electron_equilibration_mw = rether(
-            self.data.physics.alphan,
-            self.data.physics.alphat,
-            self.data.physics.nd_plasma_electrons_vol_avg,
-            self.data.physics.dlamie,
-            self.data.physics.temp_plasma_electron_vol_avg_kev,
-            self.data.physics.temp_plasma_ion_vol_avg_kev,
-            self.data.physics.n_charge_plasma_effective_mass_weighted_vol_avg,
+        self.data.physics.pden_ion_electron_equilibration_mw = (
+            calculate_ion_electron_equilibration_power_density(
+                rho=self.plasma_profile.neprofile.profile_x,
+                nd_electron_profile=self.plasma_profile.neprofile.profile_y,
+                temp_electron_profile_kev=self.plasma_profile.teprofile.profile_y,
+                temp_ion_profile_kev=self.plasma_profile.tiprofile.profile_y,
+                dlamie=self.data.physics.dlamie,
+                n_charge_plasma_effective_mass_weighted_vol_avg=self.data.physics.n_charge_plasma_effective_mass_weighted_vol_avg,
+                profile_dx=self.plasma_profile.neprofile.profile_dx,
+            )
         )
 
         # Calculate radiation power

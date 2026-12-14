@@ -33,6 +33,7 @@ from process.models.physics.profiles import (
     DensityProfilePedestalType,
     PlasmaProfileShapeType,
     calculate_profile_shell_contributions,
+    calculate_vol_avg_of_profile,
 )
 from process.models.pulse import PulseTimings
 
@@ -107,6 +108,13 @@ def calculate_cylindrical_safety_factor(
     )
 
 
+ION_ELECTRON_EQUILIBRATION_COEFF = 2.42165e-41
+"""Spitzer/Braginskii ion-electron equilibration coefficient [MW·m³·keV^(1/2)]."""
+
+_PARABOLIC_TE_FLOOR_KEV = 1.0e-8
+"""Artificial temperature floor set by parabolic ElectronTemperatureProfile [keV]."""
+
+
 @nb.jit(nopython=True, cache=True)
 def rether(
     alphan,
@@ -150,7 +158,7 @@ def rether(
         (2.0 * alphan - 0.5 * alphat + 1.0) * np.sqrt(1.0 + alphat)
     )
     conie = (
-        2.42165e-41
+        ION_ELECTRON_EQUILIBRATION_COEFF
         * dlamie
         * nd_plasma_electrons_vol_avg**2
         * n_charge_plasma_effective_mass_weighted_vol_avg
@@ -158,6 +166,78 @@ def rether(
     )
 
     return conie * (temp_plasma_ion_vol_avg_kev - te) / (te**1.5)
+
+
+def calculate_ion_electron_equilibration_power_density(
+    rho: np.ndarray,
+    nd_electron_profile: np.ndarray,
+    temp_electron_profile_kev: np.ndarray,
+    temp_ion_profile_kev: np.ndarray,
+    dlamie: float,
+    n_charge_plasma_effective_mass_weighted_vol_avg: float,
+    profile_dx: float | None = None,
+) -> float:
+    """Calculate volume-averaged ion-electron equilibration power density [MW/m³]
+    directly from the radial plasma density and temperature profiles.
+
+    Evaluates the local Spitzer/Braginskii exchange power density:
+
+        p_ie(rho) = C_ie * dlamie * n_e(rho)^2 * Z_eff,m
+                    * (T_i(rho) - T_e(rho)) / T_e(rho)^(3/2)
+
+    and volume-averages it with :func:`calculate_vol_avg_of_profile`, so the
+    equilibration power automatically follows parabolic, pedestal, or any other
+    radial profile representation.
+
+    Grid points with non-positive density or electron temperature at or below
+    the parabolic-profile numerical floor (``1e-8`` keV) are zeroed to prevent
+    spurious boundary spikes at ``rho = 1``.
+
+    Parameters
+    ----------
+    rho :
+        Normalised minor radius grid spanning 0 to 1 [-].
+    nd_electron_profile :
+        Electron density profile [m⁻³].
+    temp_electron_profile_kev :
+        Electron temperature profile [keV].
+    temp_ion_profile_kev :
+        Ion temperature profile [keV].
+    dlamie :
+        Ion-electron Coulomb logarithm [-].
+    n_charge_plasma_effective_mass_weighted_vol_avg :
+        Mass-weighted effective ion charge ``sum(n_j Z_j^2 / (n_e A_j))`` [-].
+    profile_dx :
+        Optional uniform spacing of ``rho`` for Simpson integration.
+
+    Returns
+    -------
+    float
+        Volume-averaged ion-to-electron equilibration power density [MW/m³].
+    """
+    ne = np.asarray(nd_electron_profile, dtype=float)
+    te = np.asarray(temp_electron_profile_kev, dtype=float)
+    ti = np.asarray(temp_ion_profile_kev, dtype=float)
+
+    local_pden = np.zeros_like(ne, dtype=float)
+    valid = (ne > 0.0) & (te > _PARABOLIC_TE_FLOOR_KEV)
+    if np.any(valid):
+        local_pden[valid] = (
+            ION_ELECTRON_EQUILIBRATION_COEFF
+            * dlamie
+            * (ne[valid] ** 2)
+            * n_charge_plasma_effective_mass_weighted_vol_avg
+            * (ti[valid] - te[valid])
+            / (te[valid] ** 1.5)
+        )
+
+    return float(
+        calculate_vol_avg_of_profile(
+            profile_x=np.asarray(rho, dtype=float),
+            profile_y=local_pden,
+            profile_dx=profile_dx,
+        )
+    )
 
 
 # -----------------------------------------------------
@@ -797,16 +877,18 @@ class Physics(Model):
         # Calculate beta quantities.
         self.beta.run()
 
-        # Calculate ion/electron equilibration power
+        # Calculate ion/electron equilibration power from the active radial profiles
 
-        self.data.physics.pden_ion_electron_equilibration_mw = rether(
-            self.data.physics.alphan,
-            self.data.physics.alphat,
-            self.data.physics.nd_plasma_electrons_vol_avg,
-            self.data.physics.dlamie,
-            self.data.physics.temp_plasma_electron_vol_avg_kev,
-            self.data.physics.temp_plasma_ion_vol_avg_kev,
-            self.data.physics.n_charge_plasma_effective_mass_weighted_vol_avg,
+        self.data.physics.pden_ion_electron_equilibration_mw = (
+            calculate_ion_electron_equilibration_power_density(
+                rho=self.plasma_profile.neprofile.profile_x,
+                nd_electron_profile=self.plasma_profile.neprofile.profile_y,
+                temp_electron_profile_kev=self.plasma_profile.teprofile.profile_y,
+                temp_ion_profile_kev=self.plasma_profile.tiprofile.profile_y,
+                dlamie=self.data.physics.dlamie,
+                n_charge_plasma_effective_mass_weighted_vol_avg=self.data.physics.n_charge_plasma_effective_mass_weighted_vol_avg,
+                profile_dx=self.plasma_profile.neprofile.profile_dx,
+            )
         )
 
         # Calculate radiation power
