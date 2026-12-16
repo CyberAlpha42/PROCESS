@@ -17,6 +17,7 @@ from process.core.model import Model
 from process.data_structure.stellarator_variables import StellaratorModel
 from process.models.physics.impurity_radiation import SPECIES_POWER_ATTRIBUTES
 from process.models.physics.plasma_profiles import PlasmaProfile
+from process.models.physics.profiles import calculate_vol_avg_of_profile
 
 logger = logging.getLogger(__name__)
 
@@ -415,13 +416,15 @@ class PlasmaRadiation(Model):
 
         # Synchrotron radiation power/volume; assumed to be from core only.
         if int(i_sync_rad_model) == 1:
-            pden_plasma_sync_vol_avg_mw = self.psync_trubnikov(
-                nd_plasma_electrons_vol_avg=nd_plasma_electrons_vol_avg,
-                temp_plasma_electron_vol_avg_kev=temp_plasma_electron_vol_avg_kev,
+            pden_plasma_sync_vol_avg_mw = self.psync_trubnikov_profile(
+                rho=self.plasma_profile.neprofile.profile_x,
+                nd_electron_profile=self.plasma_profile.neprofile.profile_y,
+                temp_electron_profile_kev=self.plasma_profile.teprofile.profile_y,
                 b_plasma_toroidal_on_axis=b_plasma_toroidal_on_axis,
                 rminor=rminor,
                 kappa=kappa,
                 f_sync_reflect=f_sync_reflect,
+                profile_dx=self.plasma_profile.neprofile.profile_dx,
             )
         else:
             pden_plasma_sync_vol_avg_mw = self.psync_albajar_fidone(
@@ -577,14 +580,18 @@ class PlasmaRadiation(Model):
         kappa: float,
         f_sync_reflect: float,
     ) -> float:
-        """Calculate synchrotron radiation power density [MW/m³] via Trubnikov formula.
+        """Calculate local / uniform-plasma synchrotron radiation power density [MW/m³]
+        via the relativistic Trubnikov formula.
 
-        Relativistic effective-temperature formulation (Trubnikov 1979 / Kukushkin /
-        Xie 2023 / ENN system code) suitable for high-Te p-11B comparison against
-        the D-T-calibrated Albajar (2001) on-axis fit:
+        Relativistic Trubnikov (1979) / Kukushkin / Xie (2023) formulation suitable
+        for high-Te p-11B comparison against the D-T-calibrated Albajar (2001) fit:
 
             p_sync [MW/m^3] = 4.14e-7 * n_e20^0.5 * T_e^2.5 * B_0^2.5
                               * (1 - R_w)^0.5 * a_eff^(-0.5) * (1 + 2.5 * T_e / 511)
+
+        For spatially varying plasma profiles, ``calculate_radiation_powers`` uses
+        :meth:`psync_trubnikov_profile` to integrate this expression over the
+        active radial ``n_e(rho)`` and ``T_e(rho)`` profiles.
         """
         if (
             nd_plasma_electrons_vol_avg <= 0.0
@@ -606,4 +613,66 @@ class PlasmaRadiation(Model):
             * ((1.0 - f_sync_reflect) ** 0.5)
             * (a_eff**-0.5)
             * (1.0 + 2.5 * temp_plasma_electron_vol_avg_kev / 511.0)
+        )
+
+    @staticmethod
+    def psync_trubnikov_profile(
+        rho: np.ndarray,
+        nd_electron_profile: np.ndarray,
+        temp_electron_profile_kev: np.ndarray,
+        b_plasma_toroidal_on_axis: float,
+        rminor: float,
+        kappa: float,
+        f_sync_reflect: float,
+        profile_dx: float | None = None,
+    ) -> float:
+        """Calculate volume-averaged synchrotron radiation power density [MW/m³]
+        by integrating the relativistic Trubnikov expression over radial profiles.
+
+        Evaluates the local power density at each normalised minor radius ``rho``:
+
+            p_sync(rho) = 4.14e-7 * (n_e(rho)/1e20)^0.5 * T_e(rho)^2.5 * B_0^2.5
+                          * (1 - R_w)^0.5 * a_eff^(-0.5) * (1 + 2.5 * T_e(rho) / 511)
+
+        and volume-averages it via :func:`calculate_vol_avg_of_profile`
+        (``2 * integral_0^1 p_sync(rho) * rho d(rho)``), matching the radial
+        integration used for impurity/bremsstrahlung radiation, fusion reactions,
+        and ion-electron equilibration.
+        """
+        if (
+            b_plasma_toroidal_on_axis <= 0.0
+            or rminor <= 0.0
+            or kappa <= 0.0
+            or f_sync_reflect >= 1.0
+        ):
+            return 0.0
+
+        ne = np.asarray(nd_electron_profile, dtype=float)
+        te = np.asarray(temp_electron_profile_kev, dtype=float)
+        rho_arr = np.asarray(rho, dtype=float)
+
+        local_pden = np.zeros_like(ne, dtype=float)
+        valid = (ne > 0.0) & (te > 0.0)
+        if not np.any(valid):
+            return 0.0
+
+        ne_20 = 1.0e-20 * ne[valid]
+        te_v = te[valid]
+        a_eff = rminor * np.sqrt(kappa)
+        local_pden[valid] = (
+            4.14e-7
+            * (ne_20**0.5)
+            * (te_v**2.5)
+            * (b_plasma_toroidal_on_axis**2.5)
+            * ((1.0 - f_sync_reflect) ** 0.5)
+            * (a_eff**-0.5)
+            * (1.0 + 2.5 * te_v / 511.0)
+        )
+
+        return float(
+            calculate_vol_avg_of_profile(
+                profile_x=rho_arr,
+                profile_y=local_pden,
+                profile_dx=profile_dx,
+            )
         )

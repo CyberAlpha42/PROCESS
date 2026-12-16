@@ -2149,6 +2149,9 @@ class Stellarator(Model):
             self.data.physics.rmajor,
             self.data.physics.kappa,
             self.data.physics.vol_plasma,
+            i_sync_rad_model=self.data.physics.i_sync_rad_model,
+            nd_plasma_electrons_vol_avg=self.data.physics.nd_plasma_electrons_vol_avg,
+            temp_plasma_electron_vol_avg_kev=self.data.physics.temp_plasma_electron_vol_avg_kev,
         )
         self.data.physics.pden_plasma_sync_vol_avg_mw = (
             radpwr_data.pden_plasma_sync_vol_avg_mw
