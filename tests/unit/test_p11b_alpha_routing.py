@@ -23,6 +23,8 @@ from process.models.physics.physics import (
 def test_alpha_routing_inputs_registered():
     for name in (
         "i_alpha_split_model",
+        "i_pb_alpha_spec",
+        "i_alpha_rel_ec",
         "f_alpha_channeled_ions",
         "f_alpha_extracted",
         "eta_alpha_electric",

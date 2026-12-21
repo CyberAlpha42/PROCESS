@@ -922,6 +922,22 @@ class PhysicsData:
     - =2 legacy Fenstermacher exponential fit (D-T 3.5 MeV)
     """
 
+    i_pb_alpha_spec: int = 0
+    """Switch for the p-11B alpha birth spectrum used by the Stix split:
+    - =0 monoenergetic 3-alpha mean birth energy (~2.894 MeV; legacy)
+    - =1 five-group p-11B spectrum weights (Stave 2011; Sikora & Weller 2016)
+    Ignored unless the plasma is pure p-11B (no deuterium or tritium)
+    and the Stix split is selected.
+    """
+
+    i_alpha_rel_ec: int = 0
+    """Switch for the Maxwell-Juettner relativistic correction to Stix E_c:
+    - =0 classical non-relativistic critical energy
+    - =1 E_c,rel = E_c * [g_rel(T_e/511 keV)]^{-2/3}
+    g_rel > 1 strengthens the electron drag, so E_c falls and the p-11B
+    fast-alpha slowing-down time is shortened by the same factor.
+    """
+
     f_alpha_channeled_ions: float = 0.0
     """Additional fraction of plasma-retained alpha power redirected from electrons
     to ions (e.g. Fisch-Rax alpha channeling); clamped so f_alpha_ion <= 1.0.

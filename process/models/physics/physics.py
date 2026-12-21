@@ -23,6 +23,12 @@ from process.data_structure.physics_variables import (
 )
 from process.data_structure.stellarator_variables import StellaratorModel
 from process.models.physics import impurity_radiation
+from process.models.physics.alpha_slowing_down import (
+    apply_relativistic_critical_energy,
+    ion_heating_fraction_stix,
+    p11b_spectrum_ion_heating_fraction,
+    relativistic_electron_slowing_down_time,
+)
 from process.models.physics.bootstrap_current import BootstrapCurrentFractionModel
 from process.models.physics.current_drive import (
     CurrentDriveMethodType,
@@ -288,25 +294,38 @@ def alpha_birth_energy_j(
 def calculate_alpha_critical_energy_kev(
     temp_electron_kev: float,
     z_eff_mass_weighted: float,
+    relativistic: bool = False,
 ) -> float:
     """Calculate the Stix critical energy E_c [keV] for alpha slowing-down.
 
     E_c = 14.8 * A_alpha * T_e * (sum_j n_j Z_j^2 / (n_e A_j))^(2/3).
+
+    ``A_alpha`` is ``constants.M_ALPHA_AMU``. The mass-weighted charge already
+    assumes equal Coulomb logarithms. If ``relativistic`` is true, the
+    Maxwell-Juettner correction E_c,rel = E_c * [g_rel(theta_e)]^{-2/3} is
+    applied to this same baseline E_c.
     """
     if temp_electron_kev <= 0.0 or z_eff_mass_weighted <= 0.0:
         return 0.0
-    return (
+    e_crit_kev = (
         14.8
         * constants.M_ALPHA_AMU
         * temp_electron_kev
         * (z_eff_mass_weighted ** (2.0 / 3.0))
     )
+    if relativistic:
+        return float(
+            apply_relativistic_critical_energy(e_crit_kev, temp_electron_kev)
+        )
+    return e_crit_kev
 
 
 def calculate_alpha_heating_fractions_stix(
     temp_electron_kev: float,
     e_alpha_kev: float,
     z_eff_mass_weighted: float,
+    relativistic: bool = False,
+    use_p11b_spectrum: bool = False,
 ) -> tuple[float, float]:
     """Calculate classical Stix slowing-down alpha heating fractions (f_e, f_i).
 
@@ -314,27 +333,28 @@ def calculate_alpha_heating_fractions_stix(
     ``e_alpha_kev`` down to thermal energy:
         f_i(x) = (1/x) * integral_0^x du / (1 + u^(3/2)),  x = E_alpha / E_c.
 
-    Returns ``(f_alpha_electron, f_alpha_ion)`` with ``f_e + f_i = 1``.
+    If ``use_p11b_spectrum`` is true, ``e_alpha_kev`` is ignored and the
+    five-group p-11B spectrum average is used instead. Returns
+    ``(f_alpha_electron, f_alpha_ion)`` with ``f_e + f_i = 1``.
+
+    References
+    ----------
+    T. H. Stix, Plasma Physics 14, 367 (1972).
     """
-    if e_alpha_kev <= 0.0:
+    if (not use_p11b_spectrum) and e_alpha_kev <= 0.0:
         return 0.0, 1.0
     e_crit_kev = calculate_alpha_critical_energy_kev(
         temp_electron_kev=temp_electron_kev,
         z_eff_mass_weighted=z_eff_mass_weighted,
+        relativistic=relativistic,
     )
     if e_crit_kev <= 0.0:
         return 1.0, 0.0
 
-    x = e_alpha_kev / e_crit_kev
-    if x < 1.0e-8:
-        f_ion = 1.0 - 0.4 * (x**1.5)
+    if use_p11b_spectrum:
+        f_ion = p11b_spectrum_ion_heating_fraction(e_crit_kev)
     else:
-        y = np.sqrt(x)
-        f_ion = (
-            np.log((1.0 - y + x) / ((1.0 + y) ** 2)) / 3.0
-            + (2.0 / np.sqrt(3.0))
-            * (np.arctan((2.0 * y - 1.0) / np.sqrt(3.0)) + np.pi / 6.0)
-        ) / x
+        f_ion = ion_heating_fraction_stix(e_alpha_kev, e_crit_kev)
     f_ion = float(np.clip(f_ion, 0.0, 1.0))
     return 1.0 - f_ion, f_ion
 
@@ -1714,6 +1734,13 @@ class Physics(Model):
         )
         split_model = int(self.data.physics.i_alpha_split_model)
         use_stix_split = split_model == 1 or (split_model == 0 and p11b_active)
+        use_p11b_spectrum = bool(
+            p11b_active
+            and self.data.physics.f_plasma_fuel_deuterium <= 0.0
+            and self.data.physics.f_plasma_fuel_tritium <= 0.0
+            and int(self.data.physics.i_pb_alpha_spec) == 1
+        )
+        use_relativistic_ec = bool(int(self.data.physics.i_alpha_rel_ec) == 1)
 
         if use_stix_split:
             e_alpha_kev = (
@@ -1734,6 +1761,8 @@ class Physics(Model):
                 temp_electron_kev=temp_electron_dw_kev,
                 e_alpha_kev=e_alpha_kev,
                 z_eff_mass_weighted=self.data.physics.n_charge_plasma_effective_mass_weighted_vol_avg,
+                relativistic=use_relativistic_ec,
+                use_p11b_spectrum=use_p11b_spectrum,
             )
         else:
             # Legacy Max Fenstermacher exponential fit (D-T 3.5 MeV alphas)
@@ -2154,6 +2183,20 @@ class Physics(Model):
             "Additional alpha fraction channeled to ions",
             "(f_alpha_channeled_ions)",
             self.data.physics.f_alpha_channeled_ions,
+            "IP",
+        )
+        po.ovarre(
+            self.outfile,
+            "p-11B alpha spectrum model (0=mono 3-alpha, 1=five-group)",
+            "(i_pb_alpha_spec)",
+            self.data.physics.i_pb_alpha_spec,
+            "IP",
+        )
+        po.ovarre(
+            self.outfile,
+            "Relativistic Stix critical-energy correction (0=off, 1=on)",
+            "(i_alpha_rel_ec)",
+            self.data.physics.i_alpha_rel_ec,
             "IP",
         )
         po.ovarre(
@@ -3786,6 +3829,7 @@ class PlasmaBeta(Model):
                     e_alpha_kev=e_alpha_kev,
                     f_p_alpha_plasma_deposited=self.data.physics.f_p_alpha_plasma_deposited,
                     f_alpha_extracted=self.data.physics.f_alpha_extracted,
+                    i_alpha_rel_ec=self.data.physics.i_alpha_rel_ec,
                 )
             )
         else:
@@ -4465,6 +4509,7 @@ class PlasmaBeta(Model):
         e_alpha_kev: float,
         f_p_alpha_plasma_deposited: float = 1.0,
         f_alpha_extracted: float = 0.0,
+        i_alpha_rel_ec: int = 0,
     ) -> float:
         """Calculate fast-alpha beta from classical Spitzer slowing-down pressure.
 
@@ -4472,6 +4517,13 @@ class PlasmaBeta(Model):
         neutral-beam fast ions, scaled for alpha particles (Z_alpha = 2, A_alpha ~ 4)
         with effective slowing-down source rate
         ``S_alpha_eff = fusden_alpha_total_vol_avg * f_dep * (1 - f_ext)``.
+
+        The stored energy scales as ``tau_se * E_c * I(E_alpha / E_c)``. When
+        ``i_alpha_rel_ec = 1``, relativistic electrons strengthen the drag
+        (``g_rel > 1``). Both ``tau_se,rel = tau_se / g_rel`` (shorter) and
+        ``E_c,rel = E_c * g_rel^{-2/3}`` (lower) are applied together. The
+        five-group p-11B spectrum is not used here; the representative birth
+        energy remains the monoenergetic value.
         """
         if (
             b_plasma_total <= 0.0
@@ -4505,6 +4557,17 @@ class PlasmaBeta(Model):
             temp_electron_kev=temp_plasma_electron_density_weighted_kev,
             z_eff_mass_weighted=n_charge_plasma_effective_mass_weighted_vol_avg,
         )
+        if int(i_alpha_rel_ec) == 1:
+            t_alpha_slow = float(
+                relativistic_electron_slowing_down_time(
+                    t_alpha_slow, temp_plasma_electron_density_weighted_kev
+                )
+            )
+            e_crit_kev = float(
+                apply_relativistic_critical_energy(
+                    e_crit_kev, temp_plasma_electron_density_weighted_kev
+                )
+            )
         if e_crit_kev <= 0.0:
             u_fast_alpha_j_m3 = (
                 0.5
