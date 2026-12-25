@@ -229,6 +229,7 @@ class P11BCrossSectionModel:
     s_factor_fn: Callable[[np.ndarray], np.ndarray]
     gamow_energy_mev: float = P11B_GAMOW_ENERGY_MEV
     reduced_mass_mev: float = P11B_REDUCED_MASS_MEV
+    quadrature_breakpoints_mev: tuple[float, ...] = ()
     notes: str = ""
 
     def s_factor(self, energy_mev: float | np.ndarray) -> np.ndarray:
@@ -273,6 +274,44 @@ class P11BCrossSectionModel:
         return cross_section
 
 
+def _p11b_quadrature_breakpoints(
+    e_max_mev: float,
+    seams_mev: tuple[float, ...],
+) -> tuple[float, ...]:
+    """Build strictly increasing energy breakpoints [MeV] for composite quadrature.
+
+    Resolves both the low-T Gamow peak (down to 0.5 keV), the narrow 148 keV
+    (half-width 2.35 keV) Breit-Wigner resonance, the piecewise S-factor seams,
+    and the upper energy cutoff ``e_max_mev``.
+    """
+    base = (
+        0.0,
+        0.005,
+        0.015,
+        0.035,
+        0.07,
+        0.11,
+        0.135,
+        0.143,
+        0.148,
+        0.153,
+        0.161,
+        0.18,
+        0.25,
+        0.40,
+        0.55,
+        1.0,
+        1.6,
+        2.5,
+        3.5,
+        4.7,
+        6.5,
+    )
+    pts = {p for p in (*base, *seams_mev) if 0.0 <= p < e_max_mev}
+    pts.add(float(e_max_mev))
+    return tuple(sorted(pts))
+
+
 def _build_registry() -> dict[int, P11BCrossSectionModel]:
     return {
         P11B_XSEC_WANG_2026: P11BCrossSectionModel(
@@ -283,6 +322,9 @@ def _build_registry() -> dict[int, P11BCrossSectionModel]:
             e_min_mev=0.0,
             e_max_mev=10.0,
             s_factor_fn=_wang_2026_s_factor,
+            quadrature_breakpoints_mev=_p11b_quadrature_breakpoints(
+                10.0, (0.4, 0.7)
+            ),
             notes="Default. Includes 4.7 MeV resonance (Mazzucconi et al.).",
         ),
         P11B_XSEC_NEVINS_SWAIN_2000: P11BCrossSectionModel(
@@ -293,6 +335,9 @@ def _build_registry() -> dict[int, P11BCrossSectionModel]:
             e_min_mev=0.0,
             e_max_mev=3.50,
             s_factor_fn=_NEVINS_SWAIN,
+            quadrature_breakpoints_mev=_p11b_quadrature_breakpoints(
+                3.50, (_NEVINS_SWAIN.e1_mev, _NEVINS_SWAIN.e2_mev)
+            ),
             notes="Historical reference; E ≤ 3.5 MeV (no 4.7 MeV resonance).",
         ),
         P11B_XSEC_TENTORI_BELLONI_2023: P11BCrossSectionModel(
@@ -303,6 +348,9 @@ def _build_registry() -> dict[int, P11BCrossSectionModel]:
             e_min_mev=0.0,
             e_max_mev=9.76,
             s_factor_fn=_TENTORI_BELLONI,
+            quadrature_breakpoints_mev=_p11b_quadrature_breakpoints(
+                9.76, (_TENTORI_BELLONI.e1_mev, _TENTORI_BELLONI.e2_mev)
+            ),
             notes="Analytic fit to Sikora–Weller + Buck; 148 keV BW from Nevins.",
         ),
         P11B_XSEC_SIKORA_WELLER_LOWER: P11BCrossSectionModel(
@@ -313,6 +361,9 @@ def _build_registry() -> dict[int, P11BCrossSectionModel]:
             e_min_mev=0.0,
             e_max_mev=9.76,
             s_factor_fn=_SIKORA_WELLER_LOWER,
+            quadrature_breakpoints_mev=_p11b_quadrature_breakpoints(
+                9.76, (_SIKORA_WELLER_LOWER.e1_mev, _SIKORA_WELLER_LOWER.e2_mev)
+            ),
             notes=(
                 "Model-dependent absolute normalisation (ℓ of primary α). "
                 "Implemented as 0.9× Tentori S-factor for a ~10% lower envelope. "

@@ -20,7 +20,7 @@ it with :func:`as_reactivity_model` when a uniform interface is needed.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -227,12 +227,35 @@ def reactivity_from_distribution(
     return float(np.sum(weights * sigma * speed))
 
 
+def _build_composite_gl_nodes(
+    breakpoints_mev: Sequence[float],
+    n_per_interval: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Construct composite Gauss-Legendre energy nodes and weights [MeV]."""
+    bp = np.asarray(breakpoints_mev, dtype=float)
+    if bp.ndim != 1 or bp.size < 2:
+        raise ValueError("energy_breakpoints_mev must be a 1-D sequence with >= 2 points")
+    if not np.all(np.isfinite(bp)) or np.any(bp < 0.0) or np.any(np.diff(bp) <= 0.0):
+        raise ValueError(
+            "energy_breakpoints_mev must be finite, non-negative, and strictly increasing"
+        )
+    order = _validate_n_quad(n_per_interval)
+    gl_x, gl_w = np.polynomial.legendre.leggauss(order)
+    half = 0.5 * np.diff(bp)
+    mid = 0.5 * (bp[:-1] + bp[1:])
+    nodes = (mid[:, None] + half[:, None] * gl_x[None, :]).ravel()
+    weights = (half[:, None] * gl_w[None, :]).ravel()
+    return nodes, weights
+
+
 def maxwellian_reactivity(
     t_kev: float | np.ndarray,
     cross_section: CrossSectionFn,
     reduced_mass_mev: float,
     *,
     n_quad: int = 160,
+    energy_breakpoints_mev: Sequence[float] | None = None,
+    n_quad_per_interval: int = 32,
 ) -> np.ndarray:
     """Maxwellian reactivity ⟨σv⟩ [m³/s] from σ(E) at ion temperature(s) T.
 
@@ -244,9 +267,12 @@ def maxwellian_reactivity(
         = \\sqrt{\\frac{8 kT}{\\pi \\mu}}
           \\int_0^\\infty \\sigma(x kT)\\, x\\, e^{-x}\\,\\mathrm{d}x
 
-    with :math:`x = E / kT` by ``n_quad``-point Gauss–Laguerre quadrature.
-    ``cross_section`` must accept centre-of-mass energy in **MeV** and return
-    σ in **m²**. ``reduced_mass_mev`` is :math:`\\mu c^2` in MeV.
+    with :math:`x = E / kT`. When ``energy_breakpoints_mev`` is supplied, uses
+    composite Gauss–Legendre quadrature over the specified sub-intervals in
+    centre-of-mass energy :math:`E` [MeV] so narrow resonances (such as the
+    148 keV p–¹¹B resonance) and piecewise cross-section seams are resolved
+    without temperature-dependent quadrature aliasing. Otherwise falls back to
+    ``n_quad``-point Gauss–Laguerre quadrature.
 
     Parameters
     ----------
@@ -257,7 +283,13 @@ def maxwellian_reactivity(
     reduced_mass_mev :
         Reduced mass energy μc² [MeV].
     n_quad :
-        Gauss–Laguerre order (default 160; matches the legacy p–¹¹B path).
+        Gauss–Laguerre order when ``energy_breakpoints_mev`` is None (default 160).
+    energy_breakpoints_mev :
+        Optional strictly increasing energy breakpoints [MeV] for composite
+        Gauss–Legendre integration.
+    n_quad_per_interval :
+        Gauss–Legendre points per sub-interval when ``energy_breakpoints_mev``
+        is supplied (default 32).
 
     Returns
     -------
@@ -271,13 +303,27 @@ def maxwellian_reactivity(
         * constants.ELECTRON_VOLT
         / constants.SPEED_LIGHT**2
     )
-    x_nodes, x_weights = np.polynomial.laguerre.laggauss(n_quad)
     kt_j = temperatures * 1.0e3 * constants.ELECTRON_VOLT
 
-    # Centre-of-mass energies [MeV] for each temperature × Laguerre node
-    energy_mev = (temperatures[:, None] * x_nodes[None, :]) / 1.0e3
-    sigma = cross_section(energy_mev)
-    integral = np.sum(x_weights[None, :] * sigma * x_nodes[None, :], axis=1)
+    if energy_breakpoints_mev is not None:
+        energy_mev, weights_mev = _build_composite_gl_nodes(
+            energy_breakpoints_mev, n_quad_per_interval
+        )
+        sigma = np.asarray(cross_section(energy_mev), dtype=float)
+        t_mev = temperatures * 1.0e-3
+        x_ratio = energy_mev[None, :] / t_mev[:, None]
+        exp_neg_x = np.exp(-np.minimum(x_ratio, 700.0))
+        # x dx = (E / T^2) dE
+        integral = (
+            np.sum((weights_mev * sigma * energy_mev)[None, :] * exp_neg_x, axis=1)
+            / (t_mev**2)
+        )
+    else:
+        x_nodes, x_weights = np.polynomial.laguerre.laggauss(n_quad)
+        # Centre-of-mass energies [MeV] for each temperature × Laguerre node
+        energy_mev = (temperatures[:, None] * x_nodes[None, :]) / 1.0e3
+        sigma = cross_section(energy_mev)
+        integral = np.sum(x_weights[None, :] * sigma * x_nodes[None, :], axis=1)
 
     result = np.sqrt(8.0 * kt_j / (np.pi * mu_kg)) * integral
     if np.ndim(t_kev) == 0:
@@ -293,6 +339,8 @@ def tabulate_reactivity(
     n_points: int = 400,
     *,
     n_quad: int = 160,
+    energy_breakpoints_mev: Sequence[float] | None = None,
+    n_quad_per_interval: int = 32,
     floor: float = 1.0e-60,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Build a geometric (T, ⟨σv⟩) table for log–log interpolation.
@@ -309,6 +357,8 @@ def tabulate_reactivity(
         cross_section,
         reduced_mass_mev,
         n_quad=n_quad,
+        energy_breakpoints_mev=energy_breakpoints_mev,
+        n_quad_per_interval=n_quad_per_interval,
     )
     reactivities = np.maximum(np.asarray(reactivities, dtype=float), floor)
     return temperatures, reactivities

@@ -2136,7 +2136,10 @@ def _p11b_reactivity_direct(t_kev, model=None):
         return xsec.cross_section(energy_mev, warn_out_of_range=False)
 
     return maxwellian_reactivity(
-        t_kev, _sigma, xsec.reduced_mass_mev, n_quad=160
+        t_kev,
+        _sigma,
+        xsec.reduced_mass_mev,
+        energy_breakpoints_mev=xsec.quadrature_breakpoints_mev or None,
     )
 
 
@@ -2154,8 +2157,8 @@ def _p11b_reactivity_table(model=None):
             xsec.reduced_mass_mev,
             _P11B_T_MIN_KEV,
             _P11B_T_MAX_KEV,
-            n_points=400,
-            n_quad=160,
+            n_points=600,
+            energy_breakpoints_mev=xsec.quadrature_breakpoints_mev or None,
         )
     return _P11B_TABLES[model_id]
 

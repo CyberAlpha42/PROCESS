@@ -105,3 +105,61 @@ class TestReactivityAcrossModels:
             fr.p11b_reactivity(6000.0, model=0)
         warnings = [r for r in caplog.records if "clipped" in r.message]
         assert len(warnings) == 1
+
+    @pytest.mark.parametrize("model_id", [0, 1, 2, 3])
+    @pytest.mark.parametrize("t_kev", [15.0, 21.25, 27.5, 30.0, 45.0, 60.0, 140.0])
+    def test_low_t_148kev_resonance_resolved_without_aliasing(self, model_id, t_kev):
+        """Composite quadrature resolves the narrow 148 keV resonance (no ±24% Laguerre aliasing)."""
+        from scipy import integrate
+
+        from process.core import constants
+
+        model = xsec.get_p11b_cross_section_model(model_id)
+        mu_kg = (
+            model.reduced_mass_mev
+            * 1.0e6
+            * constants.ELECTRON_VOLT
+            / constants.SPEED_LIGHT**2
+        )
+        t_mev = t_kev * 1.0e-3
+        kt_j = t_kev * 1.0e3 * constants.ELECTRON_VOLT
+
+        def integrand(e_mev: float) -> float:
+            x_val = e_mev / t_mev
+            if x_val > 700.0:
+                return 0.0
+            sig = float(model.cross_section(np.array([e_mev]), warn_out_of_range=False)[0])
+            return sig * (e_mev / t_mev**2) * np.exp(-x_val)
+
+        bp = model.quadrature_breakpoints_mev
+        total = sum(
+            integrate.quad(integrand, a, b, epsabs=0.0, epsrel=1.0e-10, limit=200)[0]
+            for a, b in zip(bp[:-1], bp[1:], strict=True)
+        )
+        expected = float(np.sqrt(8.0 * kt_j / (np.pi * mu_kg)) * total)
+        actual = float(fr.p11b_reactivity(t_kev, model=model_id))
+        assert actual == pytest.approx(expected, rel=1.0e-3)
+
+    @pytest.mark.parametrize("model_id", [0, 1, 2, 3])
+    def test_low_t_reactivity_is_smooth_and_monotone(self, model_id):
+        """Dense T scan across 10-60 keV must have no quadrature sawtooth."""
+        temps = np.linspace(10.0, 60.0, 101)
+        vals = fr.p11b_reactivity(temps, model=model_id)
+        log_vals = np.log(vals)
+        d1 = np.diff(log_vals)
+        d2 = np.diff(log_vals, 2)
+        assert np.all(d1 > 0.0)
+        # Concave smooth log(<sigma v>) vs T (no positive/negative sawtooth sign flips)
+        assert np.max(np.abs(d2)) < 0.05
+
+
+class TestCompositeQuadratureValidation:
+    def test_invalid_breakpoints_raise(self):
+        from process.models.physics.reactivity import maxwellian_reactivity
+
+        with pytest.raises(ValueError, match=">= 2 points"):
+            maxwellian_reactivity(30.0, lambda e: np.ones_like(e), 859.5, energy_breakpoints_mev=[0.0])
+        with pytest.raises(ValueError, match="strictly increasing"):
+            maxwellian_reactivity(
+                30.0, lambda e: np.ones_like(e), 859.5, energy_breakpoints_mev=[0.0, 0.5, 0.5]
+            )
