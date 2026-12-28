@@ -231,6 +231,7 @@ class TestP11BAlphaContribution:
                         "temp_plasma_ion_vol_avg_kev": 100.0,
                         "temp_plasma_electron_vol_avg_kev": 100.0,
                         "i_p11b_xsec_model": 0,
+                        "f_p11b_reactivity_mult": 1.0,
                     },
                 )()
             },
@@ -291,6 +292,7 @@ class TestP11BTotalReactionLedger:
                         "temp_plasma_electron_vol_avg_kev": 100.0,
                         "temp_plasma_ion_vol_avg_kev": 100.0,
                         "i_p11b_xsec_model": 0,
+                        "f_p11b_reactivity_mult": 1.0,
                         # Pre-seed so zero-fuel guards must clear them.
                         "fusden_plasma_dt_profile": np.ones(n_points),
                         "fusden_plasma_dhe3_profile": np.ones(n_points),
