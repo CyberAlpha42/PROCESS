@@ -1,0 +1,372 @@
+* ST Optimisation: minimize total external heating power (i_figure_merit = 11)
+* Spherical Tokamak (itart = 1, A = 1.8, kappa = 2.5, R = 4.5 m), Ti = 240 keV, ne = 2e20 m^-3
+i_process_run_mode = -2
+
+*---------------Constraint Equations---------------*
+n_equality_constraints = 1
+icc = 2 * Global power balance (equality)
+
+*---------------Iteration Variables----------------*
+ixc = 11 * p_hcd_primary_extra_heat_mw
+boundl(11) = 1.0e-3
+boundu(11) = 2.0e4
+*---------------Cs Fatigue Variables---------------*
+
+
+*------------------- Costs 1990--------------------*
+
+
+*------------------- Costs 2015--------------------*
+
+
+*-----------------Blanket Library------------------*
+
+
+*----------------------Build-----------------------*
+
+
+*-----------------Build Variables------------------*
+
+dr_blkt_inboard  = 0.0 * inboard blanket thickness (m); (calculated if `blktmodel>0`) (=0;0 if `iblnkith=0`)
+dr_blkt_outboard  = 1.0 * outboard blanket thickness (m); calculated if `blktmodel>0`
+dr_bore     = 0.23375250334739459 * central solenoid inboard radius (m) (`iteration variable 29`)
+dr_vv_inboard  = 0.2 * vacuum vessel inboard thickness (TF coil / shield) (m)
+dr_vv_outboard = 0.3 * vacuum vessel outboard thickness (TF coil / shield) (m)
+dz_vv_upper = 0.3 * vacuum vessel topside thickness (TF coil / shield) (m) (= dz_vv_lower if double-null)
+dz_vv_lower = 0.3 * vacuum vessel underside thickness (TF coil / shield) (m)
+dr_shld_vv_gap_inboard    = 0.01 * gap between inboard vacuum vessel and thermal shield (m) (`iteration variable 61`)
+dr_cs_tf_gap    = 0.0 * gap between central solenoid and TF coil (m) (`iteration variable 42`)
+gapomin  = 0.0 * minimum gap between outboard vacuum vessel and TF coil (m) (`iteration variable 31`)
+i_cs_use    = 0 * Switch for existence of central solenoid;
+i_cs_precomp = 0 * Switch for existence of central solenoid pre-compression structure;
+i_tf_inside_cs = 0 * Switch for placing the TF coil inside the CS
+i_tf_turn_type = 2 * CroCo Turn geometry for HTS Tapes
+dx_tf_hts_tape_rebco = 1.0e-6
+dx_tf_croco_strand_copper = 2.0e-3
+dx_tf_hts_tape_copper = 2.0e-4
+dx_tf_hts_tape_hastelloy = 1e-5
+dr_cs    = 0.20016400484967947 * Central solenoid thickness (m) (`iteration variable 16`)
+i_r_cp_top = 2 * Switch selecting the he parametrization of the outer radius of the top of the CP part of the TF coil
+dr_fw_plasma_gap_inboard  = 0.1 * Gap between plasma and first wall; inboard side (m) (if `i_plasma_wall_gap=1`)
+dr_fw_plasma_gap_outboard  = 0.1 * Gap between plasma and first wall; outboard side (m) (if `i_plasma_wall_gap=1`)
+dr_shld_inboard  = 0.39314459807893426 * inboard shield thickness (m) (`iteration variable 93`)
+dz_shld_lower  = 0.6 * lower (under divertor) shield thickness (m)
+dr_shld_outboard  = 0.3 * outboard shield thickness (m) (`iteration variable 94`)
+dz_shld_upper  = 0.3 * upper/lower shield thickness (m); calculated if `blktmodel > 0` (= dz_shld_lower if double-null)
+f_dr_tf_outboard_inboard  = 1.0 * TF coil outboard leg / inboard leg radial thickness
+dr_tf_shld_gap  = 0.01 * Minimum metal-to-metal gap between TF coil and thermal shield (m)
+dr_shld_thermal_inboard = 0.05 * TF-VV thermal shield thickness; inboard (m)
+dr_shld_thermal_outboard = 0.07 * TF-VV thermal shield thickness; outboard (m)
+dz_shld_thermal = 0.075 * TF-VV thermal shield thickness; vertical build (m)
+dz_shld_vv_gap = 2.0 * vertical gap between vacuum vessel and thermal shields (m)
+dz_xpoint_divertor = 0.75 * vertical gap between x-point and divertor (m) (if = 0; it is calculated)
+dr_shld_blkt_gap  = 0.01 * gap between vacuum vessel and blanket (m)
+
+*---------------Buildings Variables----------------*
+
+i_bldgs_size = 0 * switch between routines estimating building sizes (0 = default; 1 = updated)
+
+*-----------------Ccfe Hcpb Module-----------------*
+
+
+*--------------------Constants---------------------*
+
+
+*---------------Constraint Variables---------------*
+pflux_fw_rad_max = 1.2 * Maximum permitted radiation wall load (MW/m^2) (`constraint equation 67`)
+f_fw_rad_max = 1.0 * peaking factor for radiation wall load (`constraint equation 67`)
+p_fusion_total_max_mw  = 2500.0 * maximum fusion power (MW) (`constraint equation 9`)
+p_plasma_separatrix_rmajor_max_mw = 40.0 * maximum ratio of power crossing the separatrix to plasma major radius (Psep/R) (MW/m)
+f_t_alpha_energy_confinement_min = 5.0 * Lower limit on taup/taueff the ratio of alpha particle to energy confinement
+p_plant_electric_net_required_mw = 100.0 * minimum net electric
+
+*-------------------Constraints--------------------*
+
+
+*------------------Cost Variables------------------*
+
+i_cost_model = 0 * Switch for cost model;
+i_plant_availability   = 0 * Switch for plant availability model;
+ifueltyp = 0 * Switch for fuel type;
+lsa      = 2 * Level of safety assurance switch (generally; use 3 or 4);
+output_costs = 1 * Switch for costs output;
+
+*----------------------Costs-----------------------*
+
+
+*-------------Current Drive Variables--------------*
+
+f_c_plasma_bootstrap_max = 0.9 * maximum fraction of plasma current from bootstrap; if `f_c_plasma_bootstrap_max < 0`;
+n_ecrh_harmonic   = 2 * cyclotron harmonic frequency number; used in cut-off function
+i_ecrh_wave_mode = 0 * Switch for ECRH wave mode ;
+eta_ecrh_injector_wall_plug   = 0.45 * ECH wall plug to injector efficiency
+feffcd   = 1.0 * current drive efficiency fudge factor (`iteration variable 47`)
+i_hcd_primary = 10 * Switch for current drive efficiency model;
+i_hcd_calculations    = 1 * Switch for current drive calculation;
+p_hcd_injected_max  = 150.0 * maximum allowable value for injected power (MW) (`constraint equation 30`)
+
+*-------------------Dcll Module--------------------*
+
+
+*------------Define Iteration Variables------------*
+
+
+*----------------Divertor Variables----------------*
+
+dz_divertor   = 1.0 * divertor structure vertical thickness (m)
+
+*------------------Error Handling------------------*
+
+
+*-------------------Fson Library-------------------*
+
+
+*-------------------Fson Path M--------------------*
+
+
+*------------------Fson String M-------------------*
+
+
+*-------------------Fson Value M-------------------*
+
+
+*------------------Fwbs Variables------------------*
+
+i_fw_blkt_vv_shape = 1 * switch for first wall; blanket; shield and vacuum vessel shape;
+fw_armour_thickness = 0.003 * first wall armour thickness [m]
+i_blanket_type = 1 * switch for blanket model;
+i_blkt_inboard = 0 * switch for inboard blanket;
+inuclear = 0 * switch for nuclear heating in the coils;
+i_p_coolant_pumping = 3 * Switch for pumping power for primary coolant (mechanical power only and peak first wall
+i_thermal_electric_conversion = 2 * Switch for power conversion cycle;
+i_fw_coolant_type = 1 * switch for first wall coolant (can be different from blanket coolant);
+etaiso   = 0.9 * isentropic efficiency of FW and blanket coolant pumps
+eta_coolant_pump_electric   = 0.87 * electrical efficiency of primary coolant pumps
+i_fw_blkt_shared_coolant    = 0 * Switch for whether the FW and BB are on the same pump system
+outlet_temp_liq = 873.0 * Inlet (scan var 68) and Outlet (scan var 69) temperature of the liquid breeder/coolant [K]
+
+*-----------------Global Variables-----------------*
+
+runtitle = st regression * short descriptive title for the run
+maxcal = 200 * maximum number of VMCON iterations
+
+*-------------Heat Transport Variables-------------*
+
+eta_turbine    = 0.40 * thermal to electric conversion efficiency if `i_thermal_electric_conversion=2`; otherwise calculated;
+ipowerflow = 0 * switch for power flow model;
+i_shld_primary_heat = 1 * Switch for shield thermal power destiny;
+
+*------------------Ife Variables-------------------*
+
+
+*------------Impurity Radiation Module-------------*
+
+radius_plasma_core_norm = 0.75 * radius_plasma_core_norm /0;6/ ; normalised radius defining the 'core' region
+f_p_plasma_core_rad_reduction = 0.7 * f_p_plasma_core_rad_reduction /1;0/ ; fraction of radiation from 'core' region that is subtracted from the loss power
+f_nd_impurity_electrons(1) = 1.0
+f_nd_impurity_electrons(2) = 0.1
+f_nd_impurity_electrons(3) = 0.0
+f_nd_impurity_electrons(4) = 0.0
+f_nd_impurity_electrons(5) = 0.0
+f_nd_impurity_electrons(6) = 0.0
+f_nd_impurity_electrons(7) = 0.0
+f_nd_impurity_electrons(8) = 0.0
+f_nd_impurity_electrons(9) = 0.0
+f_nd_impurity_electrons(10) = 0.0
+f_nd_impurity_electrons(11) = 0.0
+f_nd_impurity_electrons(12) = 0.0
+f_nd_impurity_electrons(13) = 0.0
+f_nd_impurity_electrons(14) = 0.0
+
+*-------------------Init Module--------------------*
+
+
+*------------------Maths Library-------------------*
+
+
+*--------------Neoclassics Constants---------------*
+
+
+*----------------Neoclassics Module----------------*
+
+
+*---------------------Numerics---------------------*
+
+
+*----------------Pf Power Variables----------------*
+
+
+*------------------Pfcoil Module-------------------*
+
+
+*-----------------Pfcoil Variables-----------------*
+
+i_pf_location   = 2,3,3,4 * Switch for location of PF coil group i;
+i_pf_conductor   = 0 * switch for PF &amp; CS coil conductor type;
+i_pf_superconductor = 9 * switch for superconductor material in PF coils;
+i_r_pf_outside_tf_placement = 1 * Switch for the placement of Location 3 (outboard) PF coils
+n_pf_coils_in_group     = 2,2,2,2 * number of PF coils in group j
+n_pf_coil_groups     = 4 * number of groups of PF coils; Symmetric coil pairs should all be in the same group
+rref     = 7.0D0, 7.0D0, 7.0D0, 2.0, 7.0D0, 7.0D0, 7.0D0, 7.0D0, 7.0D0, 7.0D0 * PF coil radial positioning adjuster;
+zref(1) = 3.6
+zref(2) = 1.2
+zref(3) = 2.5
+zref(4) = 5.2
+zref(5) = 1.0
+zref(6) = 1.0
+zref(7) = 1.0
+zref(8) = 1.0
+zref(9) = 1.0
+zref(10) = 1.0
+
+*------------------Physics Module------------------*
+
+
+*----------------Physics Variables-----------------*
+molflow_plasma_fuelling = 4.45548408068305741e+21
+alphaj   = 0.1 * current profile index
+i_alphaj = 0 * Current profile index selection (0 = user input)
+alphan = 2.0 * density profile index
+alphat = 2.0 * temperature profile index
+aspect = 1.7 * aspect ratio (`iteration variable 1`)
+b_plasma_toroidal_on_axis = 4.0 * toroidal field on axis (T) (`iteration variable 2`)
+nd_plasma_electrons_vol_avg = 1.1666666666666667e20 * electron density (/m3) (`iteration variable 6`)
+beta_norm_max = 5.0 * Troyon-like coefficient for beta scaling
+i_beta_norm_max = 0 * Normalised beta max selection (0 = user input)
+f_p_div_lower_separatrix     = 0.5 * fraction of power to the lower divertor in double null configuration
+f_nd_plasma_pedestal_greenwald = 0.1 * fraction of Greenwald density to set as pedestal-top density; If `<0`; pedestal-top
+f_nd_plasma_separatrix_greenwald = 0.05 * fraction of Greenwald density to set as separatrix density; If `<0`; separatrix
+hfact = 1.0 * H factor on energy confinement times; radiation corrected (`iteration variable 10`);
+i_bootstrap_current = 4 * switch for bootstrap current scaling
+i_beta_component = 3 * switch for beta limit scaling (`constraint equation 24`)
+i_plasma_current = 9 * switch for plasma current scaling to use
+i_diamagnetic_current = 2 * switch for diamagnetic current scaling
+i_density_limit = 7 * switch for density limit to enforce (`constraint equation 5`)
+i_plasma_pedestal = 0 * switch for pedestal profiles;
+i_pfirsch_schluter_current = 1 * switch for Pfirsch-Schlüter current scaling (issue #413);
+radius_plasma_pedestal_density_norm = 0.99 * r/a of density pedestal (`i_plasma_pedestal==1`)
+radius_plasma_pedestal_temp_norm = 0.99 * r/a of temperature pedestal (`i_plasma_pedestal==1`)
+tbeta    = 2.0 * temperature profile index beta  (`i_plasma_pedestal==1)
+temp_plasma_pedestal_electron_kev = 0.2 * electron temperature of pedestal (keV) (`i_plasma_pedestal==1`)
+temp_plasma_separatrix_electron_kev = 0.05 * electron temperature at separatrix (keV) (`i_plasma_pedestal==1`) calculated if reinke
+i_plasma_geometry = 0 * switch for plasma elongation and triangularity calculations;
+itart    = 1 * switch for spherical tokamak (ST) models;
+itartpf  = 1 * switch for Spherical Tokamak PF models;
+kappa = 2.5 * plasma separatrix elongation (calculated if `i_plasma_geometry = 1-5; 7 or 9-10`)
+q95        = 5.835830999686161 * Safety factor 'near' plasma edge (`iteration variable 18`) equal to q95
+q0       = 2.0 * safety factor on axis
+f_nd_alpha_thermal_electron = 1.0e-12 * thermal alpha density/electron density (`iteration variable 109`)
+ind_plasma_internal_norm      = 0.3 * plasma normalised internal inductance
+i_ind_plasma_internal_norm = 0 * Normalised plasma intenral induction selection switch (0 = user input)
+rmajor = 3.2 * plasma major radius (m) (`iteration variable 3`)
+i_single_null = 0 * switch for single null / double null plasma;
+f_sync_reflect = 0.95 * synchrotron wall reflectivity factor
+temp_plasma_electron_vol_avg_kev = 11.666666666666666 * volume averaged electron temperature (keV) (`iteration variable 4`)
+f_temp_plasma_ion_electron = 4.0 * ion temperature / electron temperature(used to calculate temp_plasma_ion_vol_avg_kev if `f_temp_plasma_ion_electron > 0;0`
+triang = 0.6 * plasma separatrix triangularity (calculated if `i_plasma_geometry = 1; 3-5 or 7`)
+
+*----------------------Power-----------------------*
+
+
+*------------Primary Pumping Variables-------------*
+
+
+*------------------Process Input-------------------*
+
+
+*------------------Process Output------------------*
+
+
+*-----------------Pulse Variables------------------*
+
+i_pulsed_plant   = 0 * Switch for reactor model;
+
+*-----------------Rebco Variables------------------*
+
+
+*------------------Reinke Module-------------------*
+
+
+*-----------------Reinke Variables-----------------*
+
+
+*---------------Resistive Materials----------------*
+
+
+*-------------------Scan Module--------------------*
+
+
+*-----------------Sctfcoil Module------------------*
+
+
+*------------Stellarator Configuration-------------*
+
+
+*----------------Stellarator Module----------------*
+
+
+*--------------Stellarator Variables---------------*
+
+
+*---------------Structure Variables----------------*
+
+
+*-----------------Tfcoil Variables-----------------*
+dr_tf_inboard = 0.9 * TF coil inboard leg radial thickness (m)
+sig_tf_case_max = 850.0e6 * Allowable maximum shear stress (Tresca criterion) in TF coil case (Pa)
+sig_tf_wp_max = 700.0e6 * Allowable maximum shear stress (Tresca criterion) in TF coil conduit (Pa)
+f_dr_tf_plasma_case = 1.0e-12 * inboard TF coil case plasma side thickness as a fraction of tfcth
+casths_fraction = 0.65 * inboard TF coil sidewall case thickness as a fraction of dx_tf_inboard_out_toroidal
+i_tf_stress_model = 0 * Switch for the TF coil stress model
+i_tf_tresca = 0 * Switch for TF coil conduit Tresca stress criterion;
+i_tf_wp_geom = 2 * Switch for TF WP geometry selection
+i_tf_case_geom = 0 * Switch for TF case geometry selection
+i_tf_turns_integer = 0 * Switch for TF coil integer/non-integer turns;
+i_tf_sc_mat = 9 * Switch for superconductor material in TF coils;
+i_tf_sup = 1 * Switch for TF coil conductor model;
+i_tf_shape = 2 * Switch for TF coil toroidal shape;
+i_tf_bucking = 1 * Switch for TF inboard suport structure design;
+eyoung_res_tf_buck = 205.0e9 * Resistive TF magnets bucking cylinder young modulus (Pa)
+ripple_b_tf_plasma_edge_max   = 1.0 * maximum allowable toroidal field ripple amplitude at plasma edge (%)
+i_cp_joints = 0 * Switch for CP demoutable joints type
+n_tf_coils     = 12 * Number of TF coils (default = 50 for stellarators); Number of TF coils outer legs for ST
+temp_tf_operating    = 20.0 * peak helium coolant temperature in TF coils and PF coils (K)
+dr_tf_nose_case   = 0.1293140904093427 * inboard TF coil case outer (non-plasma side) thickness (m) (`iteration variable 57`)
+dr_tf_wp_with_insulation = 0.6044340543574178 * radial thickness of winding pack (m) (`iteration variable 140`) (issue #514)
+temp_tf_cryo   = 20.0 * coil temperature for cryogenic plant power calculation (K)
+f_vforce_inboard = 0.5 * Fraction of the total vertical force taken by the TF inboard leg tension
+
+*-----------------Times Variables------------------*
+
+t_plant_pulse_burn   = 1000.0 * flat-top duration (s) (calculated if `i_pulsed_plant=1`)
+t_plant_pulse_dwell = 100.0 * time between pulses in a pulsed reactor (s) (`iteration variable 17`)
+
+*--------------------Utilities---------------------*
+
+
+*-----------------Vacuum Variables-----------------*
+
+
+*--------------Water Usage Variables---------------*
+
+
+* Pure p-11B ST operating point (Ti = 240 keV, ne = 2e20 m^-3, 0% alpha extraction)
+p_hcd_primary_extra_heat_mw = 500.0
+f_nd_beam_electron = 0.0
+f_plasma_fuel_deuterium = 0.0
+f_plasma_fuel_tritium = 0.0
+f_plasma_fuel_helium3 = 0.0
+f_plasma_fuel_protium = 0.9
+f_plasma_fuel_boron11 = 0.1
+i_alpha_split_model = 0
+f_alpha_extracted = 0.0
+eta_alpha_electric = 0.5
+
+* EHL-3B matched physics switches for ETSC POPCON comparison
+i_confinement_time = 0
+tauee_in = 25.0
+i_rad_loss = 0
+i_sync_rad_model = 1
+f_p_alpha_plasma_deposited = 1.0
+i_p11b_xsec_model = 2
+f_p11b_reactivity_mult = 2.0
