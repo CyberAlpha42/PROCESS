@@ -4,6 +4,8 @@
 >
 > [Physics model and validity checks](../documentation/source/physics-models/fusion_reactions/p11b_reactions.md) · [模型、功率平衡与适用范围](../documentation/source/physics-models/fusion_reactions/p11b_reactions.md)
 >
+> [EHL-3B reference results and variable bounds / 双温算例复现与边界检查](REFERENCE_CASES.md)
+>
 > For the complete list of physics, solver, and I/O changes relative to upstream `ukaea/PROCESS`, see [`../CHANGELOG_P11B.md`](../CHANGELOG_P11B.md).
 
 ---
