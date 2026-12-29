@@ -38,6 +38,23 @@ python p11b/scripts/optimize_st_dualT.py --cases ref0a_ehl3b_forced4x ref0b_ehl3
 
 ref0b 中电子温度升高，离子向电子传递的功率下降，辐射增加。聚变功率近似不变，但所需注入功率显著提高。请在对应的 `.OUT.DAT` 中分别检查离子与电子残差，在 `.IN.DAT` 中核对实际启用的约束，并查看 `.process.log` 中的警告。该算例的环向归一化 β 约为 12.4，另有线圈工作电流和 TF/PF 几何碰撞提示。两组均未施加完整工程约束，不能由此论证点火或工程可行性。
 
+## 相对论电子模型对照
+
+在发布标签 `v3.4.2+p11b.1` 之后的开发分支上，显式选择第三个算例。
+
+```shell
+python p11b/scripts/optimize_st_dualT.py --cases ref0b_ehl3b_dualT ref0c_ehl3b_relativistic --out-dir p11b/outputs/ehl3b_rel
+```
+
+两组均求解约束 3、4，使用 25 s 输运时间和全局经验库仑对数。ref0c 同时开启相对论换热、电子储能、输运、全物种轫致及 α 临界能修正。ref0b 沿用旧版含硼混合辐射模型，出现部分修正警告符合预期。
+
+| 算例 | Ti/Te | 非同步辐射 MW | 显式轫致 MW | 注入 MW | 科学 Q |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ref0b | 1.37828 | 162.029 | 128.380（仅 B 与 e–e） | 137.638 | 0.87588 |
+| ref0c | 1.38308 | 167.138 | 167.055（全物种估算） | 147.275 | 0.81857 |
+
+跨模型比较用 JSON 中的 `Pnon_sync`。单独核查显式轫致用 `Pbrem_explicit`。旧字段 `Pbrem` 在旧模型下沿用非同步辐射近似，在新模型下取显式轫致。两组均超过卡内 β 限值，结果只用于比较模型。
+
 ## English summary
 
 Run the command above from the repository root after installing this branch. The two PROCESS cases share the same prescribed ion temperature, density, 25 s confinement time, reactivity multiplier of 2 and ICRF heating. The first reproduces the fixed temperature ratio used in the earlier ETSC comparison. The second solves separate ion and electron balances. Running the original input directly selects ECRH.

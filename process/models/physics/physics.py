@@ -25,6 +25,7 @@ from process.data_structure.stellarator_variables import StellaratorModel
 from process.models.physics import impurity_radiation
 from process.models.physics.alpha_slowing_down import (
     apply_relativistic_critical_energy,
+    electron_drag_relativistic_factor,
     ion_heating_fraction_stix,
     p11b_spectrum_ion_heating_fraction,
     relativistic_electron_slowing_down_time,
@@ -41,6 +42,7 @@ from process.models.physics.profiles import (
     calculate_profile_shell_contributions,
     calculate_vol_avg_of_profile,
 )
+from process.models.physics.relativistic import electron_energy_factor, model_warnings
 from process.models.pulse import PulseTimings
 
 if TYPE_CHECKING:
@@ -182,6 +184,8 @@ def calculate_ion_electron_equilibration_power_density(
     dlamie: float,
     n_charge_plasma_effective_mass_weighted_vol_avg: float,
     profile_dx: float | None = None,
+    i_ie_exchange_model: int = 0,
+    i_ie_coulomb_log_model: int = 0,
 ) -> float:
     """Calculate volume-averaged ion-electron equilibration power density [MW/m³]
     directly from the radial plasma density and temperature profiles.
@@ -201,6 +205,10 @@ def calculate_ion_electron_equilibration_power_density(
 
     Parameters
     ----------
+    i_ie_exchange_model :
+        1 multiplies the local exchange by the Maxwell-Juettner drag factor.
+    i_ie_coulomb_log_model :
+        1 evaluates the empirical Coulomb logarithm at local density and temperature.
     rho :
         Normalised minor radius grid spanning 0 to 1 [-].
     nd_electron_profile :
@@ -228,6 +236,9 @@ def calculate_ion_electron_equilibration_power_density(
     local_pden = np.zeros_like(ne, dtype=float)
     valid = (ne > 0.0) & (te > _PARABOLIC_TE_FLOOR_KEV)
     if np.any(valid):
+        # Localise only the empirical log used by this exchange integral.
+        if i_ie_coulomb_log_model:
+            dlamie = 31.3 - 0.5 * np.log(ne[valid]) + np.log(1000 * te[valid])
         local_pden[valid] = (
             ION_ELECTRON_EQUILIBRATION_COEFF
             * dlamie
@@ -236,6 +247,8 @@ def calculate_ion_electron_equilibration_power_density(
             * (ti[valid] - te[valid])
             / (te[valid] ** 1.5)
         )
+        if i_ie_exchange_model:
+            local_pden[valid] *= electron_drag_relativistic_factor(te[valid])
 
     return float(
         calculate_vol_avg_of_profile(
@@ -650,6 +663,8 @@ class Physics(Model):
             temp_plasma_density_weighted_vol_avg_kev=self.data.physics.temp_plasma_electron_density_weighted_kev,
         )
 
+        self.apply_electron_energy_model()
+
         (
             self.data.physics.eden_plasma_ions_thermal_vol_avg,
             self.data.physics.e_plasma_ions_thermal,
@@ -906,6 +921,8 @@ class Physics(Model):
                 temp_electron_profile_kev=self.plasma_profile.teprofile.profile_y,
                 temp_ion_profile_kev=self.plasma_profile.tiprofile.profile_y,
                 dlamie=self.data.physics.dlamie,
+                i_ie_exchange_model=self.data.physics.i_ie_exchange_model,
+                i_ie_coulomb_log_model=self.data.physics.i_ie_coulomb_log_model,
                 n_charge_plasma_effective_mass_weighted_vol_avg=self.data.physics.n_charge_plasma_effective_mass_weighted_vol_avg,
                 profile_dx=self.plasma_profile.neprofile.profile_dx,
             )
@@ -1091,6 +1108,11 @@ class Physics(Model):
             confinement_time_data.t_ion_energy_confinement
         )
         self.data.physics.p_plasma_loss_mw = confinement_time_data.p_plasma_loss_mw
+        self.data.physics.p_scaling_absorbed_mw = confinement_time_data.p_absorbed_mw
+        self.data.physics.t_confinement_global = (
+            self.data.physics.e_plasma_thermal_total * 1e-6 / confinement_time_data.p_absorbed_mw
+            if confinement_time_data.p_absorbed_mw > 0 else 0.0
+        )
 
         self.data.physics.hfact_full_radiation = (
             confinement_time_data.hfact_full_radiation
@@ -3217,6 +3239,7 @@ class Physics(Model):
                 f"(e_plasma_thermal_profile{i})",
                 self.data.physics.e_plasma_thermal_profile[i],
             )
+        self.output_relativistic_models()
         po.ovarre(
             self.outfile,
             "Plasma thermal energy in electrons [J]",
@@ -3578,6 +3601,52 @@ class Physics(Model):
 
         return eden_plasma_thermal_vol_avg, e_plasma_thermal
 
+    def output_relativistic_models(self) -> None:
+        """Report selected models, diagnostic energies and any mixed assumptions."""
+        for message in model_warnings(self.data.physics):
+            # PROCESS clears solver logs before assembling its final warning list.
+            logger.warning("%s", message)
+            po.ocmmnt(self.outfile, "WARNING: " + message)
+        for key, label in (
+            ("i_ie_exchange_model", "Ion-electron exchange (0 Spitzer, 1 relativistic electrons)"),
+            ("i_ie_coulomb_log_model", "Exchange Coulomb log (0 global, 1 local empirical fit)"),
+            ("i_electron_thermal_energy_model", "Electron thermal energy (0 classical, 1 Maxwell-Juettner)"),
+            ("i_relativistic_transport_model", "Transport (0 classical, 1 MJ, 2 MJ shares at classical total)"),
+            ("i_confinement_power_basis", "Scaling (0 transport power, 1 absorbed power and global time)"),
+            ("i_brems_model", "Bremsstrahlung (0 legacy, 1 relativistic with ADAS residual)"),
+            ("e_electron_classical", "Classical electron thermal energy [J]"),
+            ("e_electron_mj", "Maxwell-Juettner electron thermal energy [J]"),
+            ("p_plasma_brems_mw", "Explicit e-i and e-e bremsstrahlung [MW]"),
+            ("p_scaling_absorbed_mw", "Absorbed heating used for confinement [MW]"),
+            ("t_confinement_global", "Thermal energy / absorbed heating [s]"),
+        ):
+            po.ovarre(
+                self.outfile, label, f"({key})", getattr(self.data.physics, key),
+                "IP" if key.startswith("i_") else "OP ",
+            )
+
+    def apply_electron_energy_model(self) -> None:
+        """Correct the classical electron energy, leaving kinetic pressure intact."""
+        p = self.data.physics
+        ne = self.plasma_profile.neprofile
+        te = self.plasma_profile.teprofile.profile_y
+        # Normalise by the same quadrature to preserve the legacy density weighting.
+        nt = ne.profile_y * te
+        norm = calculate_vol_avg_of_profile(ne.profile_x, nt, ne.profile_dx)
+        factor = (
+            calculate_vol_avg_of_profile(
+                ne.profile_x, nt * electron_energy_factor(te), ne.profile_dx
+            )
+            / norm
+            if norm > 0
+            else 1.0
+        )
+        p.e_electron_classical = p.e_plasma_electrons_thermal
+        p.e_electron_mj = factor * p.e_electron_classical
+        if p.i_electron_thermal_energy_model:
+            p.eden_plasma_electrons_thermal_vol_avg *= factor
+            p.e_plasma_electrons_thermal = p.e_electron_mj
+
     def calculate_stored_thermal_energy_profiles(self) -> None:
         """Calculate the per-point electron thermal energy profile.
 
@@ -3593,6 +3662,11 @@ class Physics(Model):
             )
         )
 
+        if self.data.physics.i_electron_thermal_energy_model:
+            self.data.physics.eden_plasma_electrons_thermal_profile *= electron_energy_factor(
+                self.plasma_profile.teprofile.profile_y
+            )
+
         self.data.physics.eden_plasma_ions_thermal_profile, _ = (
             self.calaculate_stored_thermal_energy(
                 vol_plasma=1.0,
@@ -3601,8 +3675,7 @@ class Physics(Model):
                     self.data.physics.nd_plasma_ions_total_vol_avg
                     / self.data.physics.nd_plasma_electrons_vol_avg
                 ),
-                temp_plasma_density_weighted_vol_avg_kev=self.plasma_profile.teprofile.profile_y
-                * self.data.physics.f_temp_plasma_ion_electron,
+                temp_plasma_density_weighted_vol_avg_kev=self.plasma_profile.tiprofile.profile_y,
             )
         )
 

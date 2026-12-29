@@ -44,6 +44,7 @@ from process.models.physics.profiles import (
     DensityProfilePedestalType,
     PlasmaProfileShapeType,
 )
+from process.models.physics.relativistic import model_warnings
 from process.models.stellarator.initialization import st_init
 from process.models.superconductors import (
     SuperconductorMaterial,
@@ -267,6 +268,9 @@ def check_process(data, _inputs):
         If there is a problem with the contents of the input file.
         See individual ProcessValidationError instances for more details.
     """
+    for message in model_warnings(data.physics):
+        logger.warning("%s", message)
+
     # Check that there are sufficient iteration variables
     if data.numerics.n_iteration_variables < data.numerics.n_equality_constraints:
         raise ProcessValidationError(

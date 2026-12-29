@@ -2130,6 +2130,8 @@ class Stellarator(Model):
                 temp_electron_profile_kev=self.plasma_profile.teprofile.profile_y,
                 temp_ion_profile_kev=self.plasma_profile.tiprofile.profile_y,
                 dlamie=self.data.physics.dlamie,
+                i_ie_exchange_model=self.data.physics.i_ie_exchange_model,
+                i_ie_coulomb_log_model=self.data.physics.i_ie_coulomb_log_model,
                 n_charge_plasma_effective_mass_weighted_vol_avg=self.data.physics.n_charge_plasma_effective_mass_weighted_vol_avg,
                 profile_dx=self.plasma_profile.neprofile.profile_dx,
             )
@@ -2288,6 +2290,8 @@ class Stellarator(Model):
             temp_plasma_density_weighted_vol_avg_kev=self.data.physics.temp_plasma_electron_density_weighted_kev,
         )
 
+        self.physics.apply_electron_energy_model()
+
         (
             self.data.physics.eden_plasma_ions_thermal_vol_avg,
             self.data.physics.e_plasma_ions_thermal,
@@ -2351,6 +2355,11 @@ class Stellarator(Model):
             confinement_time_data.t_ion_energy_confinement
         )
         self.data.physics.p_plasma_loss_mw = confinement_time_data.p_plasma_loss_mw
+        self.data.physics.p_scaling_absorbed_mw = confinement_time_data.p_absorbed_mw
+        self.data.physics.t_confinement_global = (
+            self.data.physics.e_plasma_thermal_total * 1e-6 / confinement_time_data.p_absorbed_mw
+            if confinement_time_data.p_absorbed_mw > 0 else 0.0
+        )
 
         self.data.physics.hfact_full_radiation = (
             confinement_time_data.hfact_full_radiation

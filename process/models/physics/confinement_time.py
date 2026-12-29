@@ -37,6 +37,8 @@ class ConfinementTimeData:
     """Ion energy confinement time in seconds."""
     t_plasma_energy_confinement: float
     """Plasma energy confinement time in seconds."""
+    p_absorbed_mw: float
+    """Absorbed power before radiation subtraction [MW]."""
     p_plasma_loss_mw: float
     """Total plasma loss power in MW."""
     hfact_full_radiation: float
@@ -985,6 +987,40 @@ class PlasmaConfinementTime(Model):
 
             return t_electron_confinement
 
+        p = self.data.physics
+        # A global scaling predicts W/Pabs. Convert it to W/Ptr so that
+        # the radiation already in the balance equations is counted once.
+        conversion = 1.0
+        global_basis = p.i_confinement_power_basis
+        if global_basis:
+            net_powers = (
+                p_plasma_heating_mw - p.pden_plasma_rad_vol_avg_mw * vol_plasma,
+                p_plasma_heating_mw - pden_plasma_core_rad_reduced_vol_avg_mw * vol_plasma,
+                p_plasma_heating_mw,
+            )
+            net = net_powers[int(p.i_rad_loss)]
+            if net <= 0 or p_plasma_heating_mw <= 0:
+                raise ProcessValueError(
+                    "Global scaling requires positive absorbed power after radiation",
+                    heating_mw=p_plasma_heating_mw,
+                    transport_mw=net,
+                )
+            conversion = p_plasma_heating_mw / net
+            p_plasma_loss_mw = p_plasma_heating_mw
+
+        # Transport can be varied independently of reported stored energy.
+        # Mode 2 keeps the classical total power at fixed profiles.
+        if p.i_relativistic_transport_model or p.i_electron_thermal_energy_model:
+            classical = p.e_electron_classical / vol_plasma
+            eden_plasma_electrons_thermal_vol_avg = (
+                p.e_electron_mj / vol_plasma if p.i_relativistic_transport_model else classical
+            )
+            if p.i_relativistic_transport_model == 2:
+                conversion *= (
+                    (eden_plasma_electrons_thermal_vol_avg + eden_plasma_ions_thermal_vol_avg)
+                    / (classical + eden_plasma_ions_thermal_vol_avg)
+                )
+
         t_electron_confinement = scaling_time(p_plasma_loss_mw)
 
         def equivalent_h_factor(loss_power_mw: float) -> float:
@@ -992,18 +1028,25 @@ class PlasmaConfinementTime(Model):
                 return hfact
             return hfact * t_electron_confinement / scaling_time(loss_power_mw)
 
-        hfact_full_radiation = equivalent_h_factor(p_plasma_loss_full_radiation_mw)
-        hfact_core_radiation = equivalent_h_factor(p_plasma_loss_core_radiation_mw)
-        hfact_no_radiation = equivalent_h_factor(p_plasma_loss_no_radiation_mw)
+        if global_basis:
+            # Same Pabs scaling for each comparison. Only the conversion
+            # changes. An infeasible alternative has no equivalent H.
+            hfact_full_radiation, hfact_core_radiation, hfact_no_radiation = (
+                hfact * power / net if power > 0 else np.nan for power in net_powers
+            )
+        else:
+            hfact_full_radiation = equivalent_h_factor(p_plasma_loss_full_radiation_mw)
+            hfact_core_radiation = equivalent_h_factor(p_plasma_loss_core_radiation_mw)
+            hfact_no_radiation = equivalent_h_factor(p_plasma_loss_no_radiation_mw)
 
         # Apply H-factor correction to chosen scaling
-        t_electron_energy_confinement = hfact * t_electron_confinement
+        t_electron_energy_confinement = hfact * t_electron_confinement * conversion
 
         # Ion energy confinement time
         t_ion_energy_confinement = t_electron_energy_confinement
 
         # Calculation of the transport power loss terms
-        # Transport losses in Watts/m3 are 3/2 * n.e.T / tau , with T in eV
+        # Transport losses are selected thermal energy densities divided by time.
         # (here, temp_plasma_ion_density_weighted_kev and
         # temp_plasma_electron_density_weighted_kev are in keV, and
         # pden_electron_transport_loss_mw and pden_ion_transport_loss_mw are in MW/m3)
@@ -1038,6 +1081,7 @@ class PlasmaConfinementTime(Model):
             t_ion_energy_confinement=t_ion_energy_confinement,
             t_plasma_energy_confinement=t_energy_confinement,
             p_plasma_loss_mw=p_plasma_loss_mw,
+            p_absorbed_mw=p_plasma_heating_mw,
             hfact_full_radiation=hfact_full_radiation,
             hfact_core_radiation=hfact_core_radiation,
             hfact_no_radiation=hfact_no_radiation,
@@ -1227,7 +1271,7 @@ class PlasmaConfinementTime(Model):
         po.oblnkl(self.outfile)
         po.ovarre(
             self.outfile,
-            "Global thermal energy confinement time, from scaling (τₑ) (s)",
+            "Effective thermal transport confinement time (s)",
             "(t_energy_confinement)",
             self.data.physics.t_energy_confinement,
             "OP ",
@@ -1283,7 +1327,7 @@ class PlasmaConfinementTime(Model):
         po.oblnkl(self.outfile)
         po.ovarre(
             self.outfile,
-            "Transport loss power assumed in scaling law (MW)",
+            "Power used by confinement scaling law (MW)",
             "(p_plasma_loss_mw)",
             self.data.physics.p_plasma_loss_mw,
             "OP ",

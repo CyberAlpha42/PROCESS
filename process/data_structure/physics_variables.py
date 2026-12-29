@@ -1126,6 +1126,39 @@ class PhysicsData:
     tail enhancement or cross-section sensitivity factor; default 1.0).
     """
 
+    i_ie_exchange_model: int = 0
+    """Ion-electron exchange (0 Spitzer, 1 relativistic electrons)."""
+
+    i_ie_coulomb_log_model: int = 0
+    """Exchange Coulomb log (0 global, 1 local empirical fit)."""
+
+    i_electron_thermal_energy_model: int = 0
+    """Electron thermal energy (0 classical, 1 Maxwell-Juettner)."""
+
+    i_relativistic_transport_model: int = 0
+    """Transport (0 classical, 1 MJ, 2 MJ shares at classical total)."""
+
+    i_confinement_power_basis: int = 0
+    """Scaling (0 transport power, 1 absorbed power and global time)."""
+
+    i_brems_model: int = 0
+    """Bremsstrahlung (0 legacy, 1 relativistic with ADAS residual)."""
+
+    e_electron_classical: float = 0.0
+    """Classical electron thermal energy [J]."""
+
+    e_electron_mj: float = 0.0
+    """Maxwell-Juettner electron thermal energy [J]."""
+
+    p_plasma_brems_mw: float = 0.0
+    """Explicit e-i and e-e bremsstrahlung [MW]."""
+
+    p_scaling_absorbed_mw: float = 0.0
+    """Absorbed heating used for confinement [MW]."""
+
+    t_confinement_global: float = 0.0
+    """Thermal energy / absorbed heating [s]."""
+
     i_sync_rad_model: int = 0
     """Switch for synchrotron radiation model:
     - =0 Albajar-Fidone 2001 (default, uses on-axis Te0)
@@ -1495,7 +1528,7 @@ class PhysicsData:
     """ohmic heating power per volume (MW/m3)"""
 
     p_plasma_loss_mw: float = 0.0
-    """heating power (= transport loss power) (MW) used in confinement time calculation"""
+    """power used by confinement scaling (MW), transport or absorbed per i_confinement_power_basis"""
 
     p_fusion_total_mw: float = 0.0
     """fusion power (MW)"""

@@ -243,13 +243,23 @@ def calculate_boron11_bremsstrahlung_power_density(
         zeros = np.zeros_like(ne, dtype=float)
         return zeros, zeros
 
+    _, ei, ee = bremsstrahlung_components(ne, te, 25.0 * f_nd_boron11_electron)
+    return ei, ee
+
+
+def bremsstrahlung_components(ne, te, charge_weight):
+    """Classical e-i, relativistic e-i and plasma-wide e-e [W/m³].
+
+    charge_weight is n_i Z_i²/n_e. Include the last term once per plasma.
+    """
+    te = np.maximum(te, 0.0)
     t = te / ELECTRON_REST_ENERGY_KEV
     sqrt_te = np.sqrt(te)
     base = BREMSSTRAHLUNG_COEFF_W_M3_KEV05 * (ne**2) * sqrt_te
 
     # Relativistic e-i correction factor (Gould / Svensson / Putvinski 2019)
     f_rel_ei = 1.0 + 0.7936 * t + 1.874 * (t**2)
-    pden_boron11_ei = base * (25.0 * f_nd_boron11_electron) * f_rel_ei
+    classical = base * charge_weight
 
     # Relativistic e-e bremsstrahlung (Rider 1995 / Nevins 1998 / Putvinski 2019)
     f_rel_ee = np.maximum(
@@ -257,7 +267,7 @@ def calculate_boron11_bremsstrahlung_power_density(
         0.0,
     )
     pden_ee = base * f_rel_ee
-    return pden_boron11_ei, pden_ee
+    return classical, classical * f_rel_ei, pden_ee
 
 
 def create_f_rad_core_profile(
@@ -496,6 +506,7 @@ class ImpurityRadiation:
             self.data.impurity_radiation.f_nd_impurity_electrons > 1.0e-30
         )[0]
 
+        self.brems_profile = np.zeros(self.data.physics.n_plasma_profile_elements)
         self.pden_impurity_radiation_profile = np.zeros(
             self.data.physics.n_plasma_profile_elements
         )
@@ -551,12 +562,7 @@ class ImpurityRadiation:
                 self.data.impurity_radiation.f_nd_impurity_electrons[species.index]
                 > 1e-30
             ):
-                pden_profile = calculate_impurity_radiation_power_density(
-                    imp_element_index=species.index,
-                    nd_electron_profile=self.plasma_profile.neprofile.profile_y,
-                    temp_electron_profile_kev=self.plasma_profile.teprofile.profile_y,
-                    data=self.data,
-                )
+                pden_profile, _ = self.species_radiation(species.index)
                 # 1e-6 converts from W/m³ to MW/m³
                 pden_vol_avg_mw = 1.0e-6 * calculate_vol_avg_of_profile(
                     profile_x=self.plasma_profile.neprofile.profile_x,
@@ -584,41 +590,46 @@ class ImpurityRadiation:
 
         # Boron-11 (Z = 5) is not in the 14-element IonSpecies table; add its
         # relativistic e-i bremsstrahlung (Z^2 = 25) and plasma e-e bremsstrahlung
-        # whenever boron-11 is present in the plasma.
+        # once. The unified model also includes e-e in boron-free plasmas.
         n_b11 = self.data.physics.nd_plasma_boron11_vol_avg
         n_e = self.data.physics.nd_plasma_electrons_vol_avg
-        if n_b11 > 0.0 and n_e > 0.0:
-            f_b11 = n_b11 / n_e
-            pden_b11_ei, pden_ee = calculate_boron11_bremsstrahlung_power_density(
-                nd_electron_profile=self.plasma_profile.neprofile.profile_y,
-                temp_electron_profile_kev=self.plasma_profile.teprofile.profile_y,
-                f_nd_boron11_electron=f_b11,
-            )
-            self.pden_impurity_radiation_profile = (
-                self.pden_impurity_radiation_profile + pden_b11_ei + pden_ee
-            )
-            vol = self.data.physics.vol_plasma
-            self.data.physics.p_plasma_rad_boron11_mw = (
-                1.0e-6
-                * calculate_vol_avg_of_profile(
-                    profile_x=self.plasma_profile.neprofile.profile_x,
-                    profile_y=pden_b11_ei,
-                    profile_dx=self.plasma_profile.neprofile.profile_dx,
-                )
-                * vol
-            )
-            self.data.physics.p_plasma_rad_ee_brem_mw = (
-                1.0e-6
-                * calculate_vol_avg_of_profile(
-                    profile_x=self.plasma_profile.neprofile.profile_x,
-                    profile_y=pden_ee,
-                    profile_dx=self.plasma_profile.neprofile.profile_dx,
-                )
-                * vol
-            )
+        p = self.data.physics
+        ne = self.plasma_profile.neprofile
+        te = self.plasma_profile.teprofile.profile_y
+        f_b11 = n_b11 / n_e if n_e > 0 and n_b11 > 0 else 0.0
+        if p.i_brems_model or f_b11:
+            _, boron, ee = bremsstrahlung_components(ne.profile_y, te, 25.0 * f_b11)
+            self.pden_impurity_radiation_profile += boron + ee
+            self.brems_profile += boron + ee
+
+            def power(profile):
+                return 1e-6 * calculate_vol_avg_of_profile(
+                    ne.profile_x, profile, ne.profile_dx
+                ) * p.vol_plasma
+
+            p.p_plasma_rad_boron11_mw = power(boron)
+            p.p_plasma_rad_ee_brem_mw = power(ee)
+            p.p_plasma_brems_mw = power(self.brems_profile)
         else:
-            self.data.physics.p_plasma_rad_boron11_mw = 0.0
-            self.data.physics.p_plasma_rad_ee_brem_mw = 0.0
+            p.p_plasma_rad_boron11_mw = 0.0
+            p.p_plasma_rad_ee_brem_mw = 0.0
+            p.p_plasma_brems_mw = 0.0
+
+    def species_radiation(self, index: int):
+        """Total and explicit free-free radiation for one ADAS species [W/m³].
+
+        The tables give total cooling only. Approximate the continuum by
+        <Z>² (not <Z²>) and keep the positive residual for bound processes.
+        """
+        ne = self.plasma_profile.neprofile.profile_y
+        te = self.plasma_profile.teprofile.profile_y
+        adas = calculate_impurity_radiation_power_density(index, ne, te, self.data)
+        if not self.data.physics.i_brems_model:
+            return adas, 0.0
+        charge = calculate_average_charge_at_temp(index, np.maximum(te, 1e-12), self.data)
+        fraction = self.data.impurity_radiation.f_nd_impurity_electrons[index]
+        classical, ei, _ = bremsstrahlung_components(ne, te, fraction * charge**2)
+        return ei + np.maximum(adas - classical, 0.0), ei
 
     def imprad_profile(self, imp_element_index: int) -> None:
         """Calculates the impurity radiation losses for given temperature
@@ -630,16 +641,9 @@ class ImpurityRadiation:
             Index used to access different impurity radiation elements
 
         """
-        pden_impurity_radiation_profile = calculate_impurity_radiation_power_density(
-            imp_element_index=imp_element_index,
-            nd_electron_profile=self.plasma_profile.neprofile.profile_y,
-            temp_electron_profile_kev=self.plasma_profile.teprofile.profile_y,
-            data=self.data,
-        )
-
-        self.pden_impurity_radiation_profile = np.add(
-            self.pden_impurity_radiation_profile, pden_impurity_radiation_profile
-        )
+        total, ei = self.species_radiation(imp_element_index)
+        self.pden_impurity_radiation_profile += total
+        self.brems_profile += ei
 
     def calculate_radiation_core_edge_profiles(self) -> None:
         """Calculate the impurity radiation specified core and edge profiles"""
@@ -655,6 +659,17 @@ class ImpurityRadiation:
                 )
             )
         )
+
+        if self.data.physics.i_brems_model:
+            # Only the ADAS residual is subject to empirical core reduction.
+            core = (
+                self.plasma_profile.neprofile.profile_x
+                < self.data.impurity_radiation.radius_plasma_core_norm
+            )
+            fraction = self.data.impurity_radiation.f_p_plasma_core_rad_reduction
+            self.pden_impurity_core_rad_reduced_profile[core] += (
+                (1 - fraction) * self.brems_profile[core]
+            )
 
         # Create the full core radiation profile without any reduction factor.
         self.pden_impurity_core_rad_profile = self.pden_impurity_radiation_profile * (

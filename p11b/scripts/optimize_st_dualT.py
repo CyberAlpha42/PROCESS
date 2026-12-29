@@ -121,7 +121,8 @@ def run_case(
     p_fus = float(p.p_fusion_total_mw)
     p_rad = float(p.p_plasma_rad_mw)
     p_sync = float(p.p_plasma_sync_mw)
-    p_brem = p_rad - p_sync
+    # Preserve the historical non-sync proxy for legacy results only.
+    p_brem = float(p.p_plasma_brems_mw) if p.i_brems_model else p_rad - p_sync
     p_ti = float(p.p_ion_transport_loss_mw)
     p_te = float(p.p_electron_transport_loss_mw)
     p_th = p_ti + p_te
@@ -245,6 +246,8 @@ def run_case(
         "R_w": float(p.f_sync_reflect),
         "Pfus": p_fus,
         "Pbrem": p_brem,
+        "Pnon_sync": p_rad - p_sync,
+        "Pbrem_explicit": float(p.p_plasma_brems_mw),
         "Psync": p_sync,
         "Prad": p_rad,
         "Pth": p_th,
@@ -395,7 +398,7 @@ def main() -> None:
         "--cases",
         nargs="+",
         default=None,
-        help="Optional subset of case names to run (default: all 13 cases)",
+        help="Case names, including opt-in ref0c_ehl3b_relativistic (default: original 13 cases)",
     )
     args = parser.parse_args()
 
@@ -456,17 +459,34 @@ ixc = 11
 boundl(11) = 1.0e-3
 boundu(11) = 2.0e4
 """
+    fixed_dual = {
+        **COMMON_DUALT,
+        "temp_plasma_ion_vol_avg_kev": "46.666666666666664",
+        "temp_plasma_electron_vol_avg_kev": "34.0",
+        "p_hcd_primary_extra_heat_mw": "135.0",
+    }
     _run_if_selected(
         "ref0b_ehl3b_dualT",
         "EHL-3B fixed params + Dual-T self-consistent (exceeds beta limit)",
         h_0b,
-        {
-            **COMMON_DUALT,
-            "temp_plasma_ion_vol_avg_kev": "46.666666666666664",
-            "temp_plasma_electron_vol_avg_kev": "34.0",
-            "p_hcd_primary_extra_heat_mw": "135.0",
-        },
+        fixed_dual,
     )
+    if selected and "ref0c_ehl3b_relativistic" in selected:
+        _run_if_selected(
+            "ref0c_ehl3b_relativistic",
+            "EHL-3B Dual-T with relativistic electrons (exceeds beta limit)",
+            h_0b,
+            {
+                **fixed_dual,
+                "i_ie_exchange_model": "1",
+                "i_electron_thermal_energy_model": "1",
+                "i_relativistic_transport_model": "1",
+                "i_brems_model": "1",
+                "i_alpha_rel_ec": "1",
+                "i_ie_coulomb_log_model": "0",
+                "i_confinement_power_basis": "0",
+            },
+        )
 
     # Opt-1: Exact EHL-3B machine (R0=3.2, A=1.7, k=2.5, B0=4.0, Ip=22.4 MA, tauE=25s), optimize (Ti,Te,ne) under Dual-T + beta_N<=5
     h_opt1 = """
