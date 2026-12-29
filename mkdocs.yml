@@ -47,6 +47,7 @@ nav:
               - Fusion Reactions:
                   - Overview: physics-models/fusion_reactions/plasma_reactions.md
                   - Proton-boron-11 fusion: physics-models/fusion_reactions/p11b_reactions.md
+                  - 氢硼聚变物理模型与开关说明: physics-models/fusion_reactions/p11b_reactions_zh.md
                   - Beam reactions: physics-models/fusion_reactions/beam_reactions.md
                   - Bosch-Hale Methods: physics-models/fusion_reactions/plasma_bosch_hale.md
               - Magnetic Fields: physics-models/plasma_magnetic_fields.md

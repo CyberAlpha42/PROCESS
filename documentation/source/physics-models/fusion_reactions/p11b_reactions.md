@@ -1,5 +1,7 @@
 # Proton–boron-11 fusion
 
+[中文版](p11b_reactions_zh.md)
+
 This page describes the models in the PROCESS p-¹¹B branch including the optional electron models added after `v3.4.2+p11b.1`. The examples under `p11b/` cover both a comparison with an earlier ETSC calculation and a separate test of ion and electron power balance. A converged solve applies only to the constraints selected by the input.
 
 ## Fuel and reaction rates
