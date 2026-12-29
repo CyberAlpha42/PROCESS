@@ -2,11 +2,15 @@
 
 > **Languages**: [English](#english) | [中文说明](#中文说明)
 >
-> **Important Scientific Notice**: This milestone release provides a verified 0D/1D systems-code physics framework for proton–boron-11 (p-¹¹B) plasma composition, dual-temperature power balance, high-temperature radiation, alpha slowing-down, and spherical tokamak (ST) sensitivity/optimization studies. Several key physics and engineering subsystems remain incomplete (see [Known Limitations](#known-limitations)). Bundled inputs and scan/optimization scripts are **physics benchmarks and sensitivity studies, not proof of p-¹¹B ignition or commercial engineering feasibility**.
+> **Important Scientific Notice**: This milestone release provides a verified 0D/1D systems-code physics framework for proton–boron-11 (p-¹¹B) plasma composition, dual-temperature power balance, high-temperature radiation, alpha slowing-down, and spherical tokamak (ST) sensitivity/optimization studies. Several key physics and engineering subsystems remain incomplete (see [Known Limitations](#4-known-limitations)). Bundled inputs and scan/optimization scripts are **physics benchmarks and sensitivity studies, not proof of p-¹¹B ignition or commercial engineering feasibility**.
 
 ---
 
 ## English
+
+### Documentation updates since the tag
+
+The [model guide](documentation/source/physics-models/fusion_reactions/p11b_reactions.md) explains the reaction, heating, radiation and validity checks. The [EHL-3B examples](p11b/README.md) distinguish the fixed Ti/Te comparison with ETSC (constraint 2) from separate ion and electron balances (constraints 3 and 4). The three input headers were corrected without changing their active settings.
 
 ### 1. Release Overview & Upstream Baseline
 
@@ -96,6 +100,10 @@
 ---
 
 ## 中文说明
+
+### 标签发布后的文档更新
+
+新增[模型与适用范围说明](documentation/source/physics-models/fusion_reactions/p11b_reactions.md)。三张 EHL-3B 卡保留 ETSC 对照所需的固定温比和约束 2，已更正过时注释，输入值未变。[配对示例](p11b/README.md)另用约束 3、4 检验双温功率平衡。
 
 ### 1. 版本概览与上游基线
 

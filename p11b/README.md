@@ -2,6 +2,8 @@
 
 > **Languages**: [English](#english) | [中文使用指南](#中文使用指南)
 >
+> [Physics model and validity checks](../documentation/source/physics-models/fusion_reactions/p11b_reactions.md) · [模型、功率平衡与适用范围](../documentation/source/physics-models/fusion_reactions/p11b_reactions.md)
+>
 > For the complete list of physics, solver, and I/O changes relative to upstream `ukaea/PROCESS`, see [`../CHANGELOG_P11B.md`](../CHANGELOG_P11B.md).
 
 ---
@@ -15,8 +17,8 @@ p11b/
 ├─ README.md                                # This guide
 ├─ inputs/
 │  ├─ p11b_pure.IN.DAT                      # Pure p-11B DEMO-template solver smoke input (f_p=5/6, f_B=1/6)
-│  ├─ ehl3b_base.IN.DAT                     # EHL-3B pure-parabolic ST baseline (f_sigma=2.0, used by optimize_st_dualT.py)
-│  ├─ ehl3b_fsig1p0.IN.DAT                  # EHL-3B thermal Maxwellian baseline (f_sigma=1.0)
+│  ├─ ehl3b_base.IN.DAT                     # EHL-3B fixed-ratio comparison (f_sigma=2.0, template for optimize_st_dualT.py)
+│  ├─ ehl3b_fsig1p0.IN.DAT                  # EHL-3B fixed-ratio comparison (f_sigma=1.0)
 │  └─ ehl3b_fsig1p6.IN.DAT                  # EHL-3B reactivity-enhanced case (f_sigma=1.6)
 ├─ scripts/
 │  ├─ plot_style.py                         # Shared bold-line, sparse-contour Matplotlib styling helpers
