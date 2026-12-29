@@ -1,5 +1,5 @@
-* ST Optimisation: minimize total external heating power (i_figure_merit = 11)
-* Spherical Tokamak (itart = 1, A = 1.8, kappa = 2.5, R = 4.5 m), Ti = 240 keV, ne = 2e20 m^-3
+* EHL-3B comparison with ETSC. Fixed Ti/Te = 4, global balance only (icc = 2).
+* For separate ion and electron balances (icc = 3, 4), see ref0b_ehl3b_dualT in p11b/README.md.
 i_process_run_mode = -2
 
 *---------------Constraint Equations---------------*
@@ -350,7 +350,7 @@ t_plant_pulse_dwell = 100.0 * time between pulses in a pulsed reactor (s) (`iter
 *--------------Water Usage Variables---------------*
 
 
-* Pure p-11B ST operating point (Ti = 240 keV, ne = 2e20 m^-3, 0% alpha extraction)
+* Pure p-11B ST (R = 3.2 m, A = 1.7). Volume averages Ti = 46.67 keV, ne = 1.167e20 m^-3.
 p_hcd_primary_extra_heat_mw = 500.0
 f_nd_beam_electron = 0.0
 f_plasma_fuel_deuterium = 0.0

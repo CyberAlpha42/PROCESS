@@ -47,6 +47,10 @@ All bundled scripts also automatically add the repository root to `sys.path`, so
 
 #### 3.1 Run a Single PROCESS Input File
 
+The three EHL-3B cards reproduce the **global power balance assumption** used in the earlier ETSC comparison. They prescribe `Ti/Te = 4` and solve for extra heating (`ixc = 11`) with `icc = 2`. Use the resulting Q for fixed-ratio comparisons. Ion–electron exchange cancels in the sum, so global balance alone cannot establish that the heating sustains the chosen temperature ratio.
+
+For **separate ion and electron balances**, run the paired cases in section 3.4 below. The script uses ICRF for both references, whereas running a card directly uses ECRH. The reference pair compares two balance assumptions within PROCESS. It does not run ETSC.
+
 ```bash
 process -i p11b/inputs/ehl3b_base.IN.DAT
 ```
@@ -89,7 +93,14 @@ Outputs are written to `p11b/outputs/ti_te_reactivity/` (override with `--out-di
 
 #### 3.4 Run PROCESS VMCON Dual-T ST Optimization & Plot Results
 
-Runs 13 evaluation and VMCON optimization cases (`itart = 1`, dual-T `icc = 3, 4` with ICRF ion heating `P_aux,e = 0`, Kurskiev ST scaling / fixed $\tau_E$, HTS TF & radial build constraints), then prints an audit table and generates a 4-panel comparison figure:
+The suite includes a fixed-ratio reference and dual-temperature evaluations and optimizations. Use these two cases to compare the balance assumptions at the EHL-3B reference point.
+
+| Case | Active power balances | Prescribed and solved quantities |
+|---|---|---|
+| `ref0a_ehl3b_forced4x` | Global (`icc = 2`) | Fix Te and Ti/Te = 4. Solve for extra heating. |
+| `ref0b_ehl3b_dualT` | Ions and electrons (`icc = 3, 4`) | Fix volume-averaged Ti at 46.67 keV. Solve for Te and extra ion heating (`ixc = 4, 11`). |
+
+With consistent power accounting, the two channel balances imply global balance. Do not add `icc = 2` as a third independent equality. Check both channel residuals and assess beta and engineering limits separately.
 
 ```bash
 # Quick 2-case evaluation smoke test
@@ -140,7 +151,22 @@ pytest -q \
   - `plot_st_dualT_opt.py`：优化结果约束审计表打印与 4 联图绘制。
 - `p11b/outputs/`：脚本默认输出目录（已在 `.gitignore` 中忽略，不会污染 Git 工作区）。
 
-### 2. 环境安装与运行
+### 2. EHL-3B 对照卡与双温算例
+
+三张 EHL-3B 卡用于和早期 ETSC 在相同的功率平衡假设下对比。直接运行时固定 `Ti/Te = 4`，用全局约束 `icc = 2` 求额外加热功率（`ixc = 11`）。离子与电子之间的换热在总功率中抵消，因此这里的 Q 只表示指定温比下的全局平衡结果。
+
+要检验加热能否维持温差，可在仓库根目录运行以下两组 PROCESS 参考算例。
+
+```bash
+python p11b/scripts/optimize_st_dualT.py --cases ref0a_ehl3b_forced4x ref0b_ehl3b_dualT
+```
+
+- `ref0a_ehl3b_forced4x` 固定电子温度和四倍温比，使用 `icc = 2`。
+- `ref0b_ehl3b_dualT` 固定体积平均离子温度约 46.67 keV，使用 `icc = 3, 4` 分别平衡离子和电子功率，联立求解电子温度和额外离子加热功率（`ixc = 4, 11`）。
+
+两组参考算例都使用 ICRF，直接运行输入卡则使用 ECRH。脚本只运行 PROCESS。分通道功率平衡相加已包含全局平衡，无需再把约束 2 作为独立等式。请分别核查两个通道的残差、β 限值和工程约束。
+
+### 3. 环境安装与运行
 
 在仓库根目录执行（需 Python >= 3.11）：
 
